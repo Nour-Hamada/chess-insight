@@ -44,23 +44,23 @@ test('rewinding never announces another checkmate, capture or game ending', () =
   assert.equal(moveSoundKind({ san: 'Qxf7#', captured: 'p' }, { forward: false, gameOver: true }), 'move');
 });
 
-test('random move and capture banks avoid consecutive repetitions independently', async () => {
+test('moves vary without repeats and both sides use the same capture clip', async () => {
   const h = harness();
   for (const kind of ['move', 'move', 'capture', 'capture', 'move']) {
     assert.equal(await h.player.play(kind), true); h.advance();
   }
   assert.notEqual(h.played[0], h.played[1]);
-  assert.notEqual(h.played[2], h.played[3]);
-  assert.match(h.played[0], /\/chess-insight\/sounds\/wood-move-/);
-  assert.match(h.played[2], /wood-capture-/);
+  assert.equal(h.played[2], h.played[3]);
+  assert.match(h.played[0], /\/chess-insight\/sounds\/wood-clean-move-/);
+  assert.match(h.played[2], /wood-clean-capture/);
 });
 
 test('preloading fetches each clip once and permits the first action to use cached bytes', async () => {
   const h = harness();
   await h.player.preload(); await h.player.preload();
-  assert.equal(h.requests.length, 8);
+  assert.equal(h.requests.length, 7);
   await h.player.play('move');
-  assert.equal(h.requests.length, 8); assert.equal(h.played.length, 1);
+  assert.equal(h.requests.length, 7); assert.equal(h.played.length, 1);
 });
 
 test('muted audio neither creates a context nor plays, and unmuting resumes normal playback', async () => {
@@ -86,7 +86,7 @@ test('a mute while a file is loading cancels the pending sound permanently', asy
 
 test('rapidly superseded requests cannot play late over a newer move', async () => {
   const gate = deferred();
-  const h = harness({ fetchAudio: url => String(url).includes('wood-move-1') ? gate.promise
+  const h = harness({ fetchAudio: url => String(url).includes('wood-clean-move-1') ? gate.promise
     : Promise.resolve({ ok: true, arrayBuffer: async () => new TextEncoder().encode(String(url)).buffer }) });
   const old = h.player.play('move'); h.advance();
   assert.equal(await h.player.play('capture'), true);
@@ -99,7 +99,7 @@ test('a game-ending sound is not lost to the normal move debounce', async () => 
   const h = harness();
   assert.equal(await h.player.play('move'), true); h.advance(10);
   assert.equal(await h.player.play('checkmate'), true);
-  assert.match(h.played.at(-1), /wood-checkmate/);
+  assert.match(h.played.at(-1), /wood-clean-mate/);
   assert.equal(h.sources[0].stopped, true);
 });
 

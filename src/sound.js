@@ -1,9 +1,9 @@
 // Short edits of the two supplied wooden-chess recordings; see sounds/CREDITS.txt.
 export const SOUND_FILES = Object.freeze({
-  move: ['wood-move-1.mp3', 'wood-move-2.mp3', 'wood-move-3.mp3', 'wood-move-4.mp3'],
-  capture: ['wood-capture-1.mp3', 'wood-capture-2.mp3'],
-  end: ['wood-game-over.mp3'],
-  checkmate: ['wood-checkmate.mp3'],
+  move: ['wood-clean-move-1.mp3', 'wood-clean-move-2.mp3', 'wood-clean-move-3.mp3', 'wood-clean-move-4.mp3'],
+  capture: ['wood-clean-capture.mp3'],
+  end: ['wood-clean-end.mp3'],
+  checkmate: ['wood-clean-mate.mp3'],
 });
 const VOLUME = { move: 0.65, capture: 0.72, end: 0.72, checkmate: 0.76 };
 
@@ -31,6 +31,7 @@ export class ChessSoundPlayer {
     this.buffers = new Map();
     this.previous = new Map();
     this.sources = new Set();
+    this.volumes = new Map();
     this.request = 0;
     this.lastRequestAt = -Infinity;
     this.lastKind = null;
@@ -66,7 +67,17 @@ export class ChessSoundPlayer {
   }
 
   stopActive() {
-    for (const source of this.sources) { try { source.stop(); } catch {} }
+    for (const source of this.sources) {
+      try {
+        const at = this.context?.currentTime || 0;
+        const gain = this.volumes.get(source)?.gain;
+        if (gain?.setTargetAtTime) {
+          gain.cancelScheduledValues(at);
+          gain.setTargetAtTime(0, at, 0.004);
+          source.stop(at + 0.02);
+        } else source.stop();
+      } catch {}
+    }
     this.sources.clear();
   }
 
@@ -101,8 +112,15 @@ export class ChessSoundPlayer {
       source.buffer = buffer;
       volume.gain.value = VOLUME[kind];
       source.connect(volume).connect(context.destination);
+      if (volume.gain.setValueAtTime && volume.gain.linearRampToValueAtTime) {
+        const at = context.currentTime;
+        volume.gain.setValueAtTime(0, at);
+        volume.gain.linearRampToValueAtTime(VOLUME[kind], at + 0.001);
+      }
+      this.volumes.set(source, volume);
       source.onended = () => {
         this.sources.delete(source);
+        this.volumes.delete(source);
         source.disconnect(); volume.disconnect();
       };
       this.sources.add(source);
