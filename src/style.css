@@ -2439,6 +2439,29 @@ button.header-brand:focus-visible { outline: 2px solid #a3cf73; outline-offset: 
    UX, CONTRAST, LAYOUT & ACCESSIBILITY POLISH (v2.2)
    ========================================================= */
 
+/* 0. Dark native color-scheme & sleek subtle dark scrollbars globally */
+html {
+  color-scheme: dark;
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.32);
+}
+
 /* 1. Modal & Dialog high-contrast text (never inherit browser black on dark modal) */
 .pgn-dialog,
 .screenshot-dialog,
@@ -2654,6 +2677,13 @@ button.header-brand:focus-visible { outline: 2px solid #a3cf73; outline-offset: 
     display: flex;
     flex-direction: column;
   }
+  /* Never trap recording or manual form panels inside a cramped inner scroll box */
+  .sidebar-column:has(#recording-panel:not([hidden])),
+  .manual-mode .sidebar-column,
+  .recording-mode .sidebar-column {
+    max-height: none;
+    overflow: visible;
+  }
   .review-title {
     min-height: 42px;
     margin-bottom: 10px;
@@ -2662,8 +2692,12 @@ button.header-brand:focus-visible { outline: 2px solid #a3cf73; outline-offset: 
   }
   .manual-panel,
   .recording-panel {
-    overflow-y: auto;
-    flex: 0 1 auto;
+    overflow: visible;
+    flex: none;
+  }
+  .recording-panel {
+    gap: 10px;
+    margin-bottom: 12px;
   }
   .accuracy-summary {
     margin-bottom: 6px;
@@ -2694,9 +2728,15 @@ button.header-brand:focus-visible { outline: 2px solid #a3cf73; outline-offset: 
   }
   .tab-content-container {
     flex: 1 1 auto;
-    min-height: 110px;
+    min-height: 150px;
     max-height: none;
     overflow-y: auto;
+  }
+  .sidebar-column:has(#recording-panel:not([hidden])) .tab-content-container,
+  .manual-mode .tab-content-container,
+  .recording-mode .tab-content-container {
+    flex: none;
+    max-height: 300px;
   }
   .sidebar-footer {
     flex: none;
