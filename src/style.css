@@ -1459,6 +1459,45 @@ button, select { line-height: 1.5; }
 .manual-move-form input { min-width: 0; flex: 1; width: 100%; background: var(--bg-input); border: 1px solid var(--border-light); border-radius: 6px; color: var(--text-main); padding: 9px 11px; font: 500 16px var(--font-latin); }
 .manual-error { margin: 0; padding: 7px 9px; color: #ffc4bc; background: #4b302b; border-radius: 5px; font-size: 12px; }
 .manual-error:empty { display: none; }
+
+/* Record both players on a real board, then switch to the full game review. */
+.header-actions { flex-wrap: wrap; }
+.recording-mode .eval-bar-wrapper,
+.recording-mode #hint-btn,
+.recording-mode .engine-controls { display: none; }
+.recording-panel { display: grid; gap: 12px; margin-bottom: 18px; }
+.recording-status-card { background: #353630; border: 1px solid #4d5844; padding: 12px 14px; border-radius: 6px; }
+.recording-status-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+#recording-state { font-size: 16px; }
+#recording-score { font: 800 24px var(--font-latin); color: #a4d96d; white-space: nowrap; }
+#recording-turn { font-size: 12px; line-height: 1.8; margin: 7px 0; overflow-wrap: anywhere; }
+#recording-save-state { display: block; color: var(--text-muted); font-size: 11px; line-height: 1.8; }
+.recording-field { display: grid; min-width: 0; gap: 5px; font-size: 12px; }
+.recording-field input, .recording-field select, .recording-export textarea { width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid #55534e; border-radius: 5px; background: var(--bg-input); color: var(--text-main); font: inherit; }
+.recording-field input { font-size: 16px; }
+.recording-field input:focus-visible { outline: 2px solid var(--accent-green); outline-offset: 1px; }
+.recording-player-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.recording-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.recording-actions .btn { flex: 1 1 150px; font-size: 12px; min-height: 38px; }
+.recording-export { border-top: 1px solid #44423d; padding-top: 10px; font-size: 13px; }
+.recording-export summary { cursor: pointer; }
+.recording-export textarea { display: block; margin-top: 10px; min-height: 180px; resize: vertical; font: 13px/1.7 var(--font-latin); }
+.recording-dialog { background: var(--bg-panel); color: var(--text-main); border: 1px solid #55534e; border-radius: 8px; width: min(480px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); padding: 20px; overflow-y: auto; }
+.recording-dialog::backdrop { background: rgba(0, 0, 0, .7); }
+.recording-dialog h3 { margin: 0; font-size: 19px; }
+.recording-dialog p { font-size: 13px; line-height: 1.9; }
+.recording-dialog form > .recording-actions { margin-top: 18px; }
+.recording-history-dialog { width: min(620px, calc(100vw - 24px)); }
+.recording-history-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.recording-history-head .btn { min-width: 38px; padding: 6px; }
+.recording-history-list { display: grid; gap: 12px; margin: 18px 0; }
+.recording-history-card { padding: 14px; border: 1px solid #4b4943; border-radius: 5px; }
+.recording-history-meta { color: var(--text-muted); overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  .recording-actions { gap: 6px; }
+  .recording-actions .btn { flex-basis: 120px; }
+  .recording-dialog { padding: 16px; }
+}
 .square { cursor: pointer; }
 .piece-svg-wrap { pointer-events: auto; }
 .piece-svg-wrap[draggable="true"] { cursor: grab; }

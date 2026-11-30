@@ -4,6 +4,7 @@ import './style.css';
 import { getMoveBadgeSvg } from './badge-icons.js';
 import { winChance, toUci, isBookMove, classifyMove, parseEngineLine } from './review.js';
 import { ManualSession, positionSummary } from './manual.js';
+import { RecordingSession, RecordingHistory } from './recording.js';
 import { initScreenshotFeature } from './screenshot.js';
 
 const START_FEN = new Chess().fen();
@@ -44,6 +45,16 @@ let hintRunning = false;
 let searchRunning = false;
 let manualMode = false;
 let manualSession = null;
+let recordingMode = false;
+let reviewingRecording = false;
+let recordingSession = null;
+let recordingSaveError = '';
+let recordingHistory;
+try { recordingHistory = new RecordingHistory(localStorage); }
+catch {
+  recordingSaveError = 'تعذر الحفظ التلقائي. نزّل PGN للاحتفاظ بمباراتك.';
+  recordingHistory = new RecordingHistory({ getItem: () => null, setItem: () => { throw new Error('Storage unavailable'); } });
+}
 let selectedSquare = null;
 let editorMode = false;
 let editorPieces = {};
@@ -133,6 +144,7 @@ function resetResults() {
 function loadGame(pgn) {
   if (manualMode) leaveManualMode();
   if (analysisRunning) cancelAnalysis();
+  recordingMode = false; reviewingRecording = false;
   game = computeGames(pgn);
   currentPgn = pgn.trim();
   runId++;
@@ -151,6 +163,7 @@ function loadGame(pgn) {
   byId('black-elo').textContent = game.headers.BlackElo ? `ELO ${game.headers.BlackElo}` : 'BLACK';
   byId('input-hint').textContent = `تم تحميل المباراة بنجاح · عدد النقلات: ${fullMoveCount(game.moves.length)}.`;
   status('المباراة جاهزة. اضغط «ابدأ التحليل» لتشغيل Stockfish.', 'success');
+  setManualControls();
   renderAll();
 }
 
@@ -479,6 +492,7 @@ function updateEditorPaletteUI() {
 }
 
 function openBoardEditor(clear = false) {
+  if (recordingMode || reviewingRecording) leaveManualMode();
   if (analysisRunning) cancelAnalysis();
   editorMode = true;
   manualMode = false;
@@ -520,7 +534,205 @@ function applyBoardEditor() {
   enterManualModeWithFen(fen);
 }
 
+// Real-board recording uses the same legal board input, with a separate saved game.
+function saveRecording(analysis) {
+  if (!recordingSession) return;
+  try {
+    recordingHistory.save(recordingSession, analysis);
+    recordingSaveError = '';
+  } catch {
+    recordingSaveError = 'تعذر الحفظ التلقائي. نزّل PGN للاحتفاظ بمباراتك.';
+  }
+  byId('recording-save-state').textContent = recordingSaveError || 'محفوظة تلقائيًا في سجل المباريات على هذا الجهاز.';
+}
+
+function recordingResultText(session) {
+  const reasons = { checkmate: 'انتهت المباراة بالكش مات', stalemate: 'تعادل بالبات',
+    'insufficient-material': 'تعادل لعدم كفاية القطع', repetition: 'تعادل بتكرار الوضعية',
+    'fifty-move': 'تعادل بقاعدة الخمسين نقلة' };
+  if (!session.finished) return 'تسجيل المباراة جارٍ';
+  return reasons[session.endReason] || (session.result === '1-0' ? 'انتهت المباراة — فوز الأبيض'
+    : session.result === '0-1' ? 'انتهت المباراة — فوز الأسود'
+      : session.result === '1/2-1/2' ? 'انتهت المباراة بالتعادل' : 'توقف التسجيل دون نتيجة');
+}
+
+function renderRecordingPanel() {
+  if (!recordingSession) return;
+  const session = recordingSession;
+  const board = session.board();
+  byId('recording-state').textContent = recordingResultText(session);
+  byId('recording-score').textContent = session.result === '1/2-1/2' ? '½-½' : session.finished ? session.result : '●';
+  byId('recording-turn').textContent = session.finished ? `${session.moves.length} نقلة مسجلة · ${session.white} — ${session.black}`
+    : !session.atEnd ? 'أنت تراجع نقلة سابقة. اضغط ⏭ للعودة إلى آخر نقلة وإكمال التسجيل.'
+      : `دور ${board.turn() === 'w' ? session.white : session.black}${board.inCheck() ? ' · كش' : ''} · ${session.moves.length} نقلة مسجلة`;
+  for (const [id, value] of [['recording-title', session.title], ['recording-white', session.white], ['recording-black', session.black]]) {
+    const input = byId(id);
+    if (document.activeElement !== input) input.value = value;
+    input.disabled = analysisRunning;
+  }
+  byId('recording-players').hidden = reviewingRecording;
+  byId('recording-instructions').hidden = reviewingRecording;
+  byId('recording-move-form').hidden = reviewingRecording || session.finished;
+  byId('recording-move-input').disabled = !session.canPlay;
+  byId('recording-move-form').querySelector('button').disabled = !session.canPlay;
+  byId('recording-finish').hidden = session.finished;
+  byId('recording-finish').disabled = !session.moves.length || analysisRunning;
+  byId('recording-download').disabled = !session.moves.length;
+  byId('recording-undo').disabled = !session.moves.length || analysisRunning;
+  byId('recording-new').disabled = analysisRunning || hintRunning;
+  byId('recording-resume').hidden = !session.finished || session.endReason !== 'manual';
+  byId('recording-resume').disabled = analysisRunning;
+  byId('recording-review').hidden = !session.finished;
+  byId('recording-review').disabled = analysisRunning || !session.moves.length;
+  byId('recording-review').textContent = analysisRunning ? 'جارٍ تحليل المباراة…' : analyses && reviewingRecording ? 'إعادة تحليل المباراة' : 'تحليل المباراة كاملة';
+  byId('recording-pgn').value = session.toPgn();
+  byId('recording-save-state').textContent = recordingSaveError || 'محفوظة تلقائيًا في سجل المباريات على هذا الجهاز.';
+}
+
+function enterRecordingMode() {
+  if (analysisRunning || hintRunning || (searchRunning && !manualSearchActive)) return;
+  if (!manualMode) previousTab = byId('tab-moves-btn').classList.contains('active') ? 'moves' : 'review';
+  manualEvalVersion++;
+  clearTimeout(manualEvalTimer); manualEvalTimer = null;
+  if (manualSearchActive && searchRunning) worker?.postMessage('stop');
+  recordingSession ||= new RecordingSession();
+  manualSession = recordingSession;
+  recordingMode = true; reviewingRecording = false; manualMode = true; editorMode = false;
+  byId('editor-bar').hidden = true;
+  selectedSquare = null; pendingPromotion = null; currentHint = null;
+  manualEvaluation = null; manualShowBest = false;
+  if (byId('promotion-dialog').open) byId('promotion-dialog').close();
+  byId('recording-error').textContent = '';
+  byId('recording-move-input').value = '';
+  saveRecording();
+  setManualControls(); setTab('moves');
+  renderBoard(); renderMoves();
+  status('سجّل نقلات الأبيض والأسود بالتناوب. عند الإنهاء تُحفظ المباراة ويبدأ تحليلها الكامل.', 'info');
+}
+
+function newRecording() {
+  if (analysisRunning || hintRunning) return;
+  if (recordingSession) saveRecording();
+  recordingSession = new RecordingSession();
+  byId('recording-export').open = false;
+  if (byId('recording-history-dialog').open) byId('recording-history-dialog').close();
+  enterRecordingMode();
+}
+
+function downloadRecording(session = recordingSession) {
+  if (!session?.moves.length) return;
+  const url = URL.createObjectURL(new Blob([session.toPgn()], { type: 'application/x-chess-pgn;charset=utf-8' }));
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = `${session.title.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 80) || 'chess-game'}.pgn`;
+  document.body.appendChild(anchor); anchor.click(); anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function reviewRecording(force = false) {
+  if (!recordingSession?.finished || !recordingSession.moves.length || analysisRunning || hintRunning) return;
+  const session = recordingSession;
+  const pgn = session.toPgn().trim();
+  try { loadGame(pgn); }
+  catch (error) {
+    enterRecordingMode();
+    status('التسجيل محفوظ. تعذر فتح التحليل: ' + error.message, 'error');
+    return;
+  }
+  byId('pgn-text').value = pgn;
+  reviewingRecording = true;
+  position = game.moves.length;
+  setManualControls(); setTab('review');
+  const savedAnalysis = !force && recordingHistory.analysisFor(session);
+  if (savedAnalysis) {
+    analyses = savedAnalysis; displayResults(); renderRecordingPanel();
+    status('تم فتح المباراة وتحليلها المحفوظ من السجل.', 'success');
+    return;
+  }
+  renderAll();
+  status('تم حفظ المباراة. جارٍ تجهيز تحليل جميع النقلات ودقة كل لاعب…', 'info');
+  // Let a cancelled position search release the worker before reviewing the whole game.
+  while (manualSearchActive || searchRunning) {
+    await pause(50);
+    if (!reviewingRecording || recordingSession !== session) return;
+  }
+  if (reviewingRecording && recordingSession === session) await startAnalysis();
+}
+
+function syncRecordingNames() {
+  if (!recordingSession) return;
+  recordingSession.rename(byId('recording-title').value);
+  recordingSession.setPlayers(byId('recording-white').value, byId('recording-black').value);
+  saveRecording();
+  if (reviewingRecording) {
+    currentPgn = recordingSession.toPgn().trim();
+    byId('pgn-text').value = currentPgn;
+    game.headers.Event = recordingSession.title;
+  }
+  setManualControls();
+}
+
+function renderRecordingHistory() {
+  const root = byId('recording-history-list');
+  root.replaceChildren();
+  byId('recording-history-error').textContent = recordingSaveError;
+  const records = recordingHistory.list();
+  if (!records.length) {
+    const empty = document.createElement('p');
+    empty.className = 'manual-instructions'; empty.textContent = 'لا توجد مباريات مسجلة بعد. ابدأ تسجيل مباراتك الأولى.';
+    root.appendChild(empty);
+  }
+  for (const record of records) {
+    let session;
+    try { session = recordingHistory.open(record.session.id); } catch { continue; }
+    const card = document.createElement('article');
+    card.className = 'recording-history-card'; card.dataset.recordingId = session.id;
+    const label = document.createElement('label');
+    label.className = 'recording-field'; label.textContent = 'اسم المباراة';
+    const name = document.createElement('input');
+    name.value = session.title; name.maxLength = 120; name.setAttribute('aria-label', 'اسم المباراة المحفوظة');
+    name.disabled = analysisRunning && session.id === recordingSession?.id;
+    name.addEventListener('change', () => {
+      try {
+        session.rename(name.value);
+        recordingHistory.save(session, undefined, false);
+        name.value = session.title;
+        if (recordingSession?.id === session.id) {
+          recordingSession.rename(session.title);
+          if (recordingMode || reviewingRecording) {
+            byId('recording-title').value = session.title;
+            syncRecordingNames();
+          }
+        }
+      } catch { byId('recording-history-error').textContent = 'تعذر حفظ الاسم. نزّل PGN للاحتفاظ بالمباراة.'; }
+    });
+    label.appendChild(name);
+    const meta = document.createElement('p');
+    meta.className = 'recording-history-meta';
+    meta.textContent = `${session.date} · ${session.white} — ${session.black} · ${session.moves.length} نقلة · ${session.finished ? session.result : 'قيد التسجيل'}${record.analysis ? ' · التحليل محفوظ' : ''}`;
+    const actions = document.createElement('div'); actions.className = 'recording-actions';
+    const open = document.createElement('button'); open.type = 'button'; open.className = 'btn btn-secondary';
+    open.textContent = session.finished ? 'فتح المباراة والتحليل' : 'متابعة التسجيل';
+    open.disabled = analysisRunning || hintRunning;
+    open.addEventListener('click', () => {
+      if (analysisRunning || hintRunning) return;
+      if (recordingSession) saveRecording();
+      recordingSession = recordingHistory.open(session.id);
+      saveRecording();
+      byId('recording-history-dialog').close();
+      if (recordingSession.finished && recordingSession.moves.length) void reviewRecording();
+      else enterRecordingMode();
+    });
+    const download = document.createElement('button'); download.type = 'button'; download.className = 'btn btn-secondary';
+    download.textContent = 'تنزيل PGN'; download.disabled = !session.moves.length;
+    download.addEventListener('click', () => downloadRecording(recordingHistory.open(session.id)));
+    actions.append(open, download); card.append(label, meta, actions); root.appendChild(card);
+  }
+  byId('recording-history-new').disabled = analysisRunning || hintRunning;
+}
+
 function enterManualModeWithFen(fen) {
+  if (recordingMode || reviewingRecording) leaveManualMode();
   if (analysisRunning) cancelAnalysis();
   const safeFen = ensureKingsInFen(fen);
   manualSession = new ManualSession(safeFen);
@@ -538,6 +750,7 @@ function enterManualModeWithFen(fen) {
 
 function enterManualMode(fresh = false) {
   if (analysisRunning || hintRunning || (searchRunning && !manualSearchActive)) return;
+  if (recordingMode || reviewingRecording) leaveManualMode();
   if (!manualMode) previousTab = byId('tab-moves-btn').classList.contains('active') ? 'moves' : 'review';
   manualMode = true;
   manualSession = new ManualSession(fresh ? START_FEN : (game?.fens[0] || START_FEN));
@@ -557,6 +770,8 @@ function enterManualMode(fresh = false) {
 }
 
 function leaveManualMode() {
+  if (recordingMode) saveRecording();
+  recordingMode = false; reviewingRecording = false;
   manualMode = false;
   manualEvalVersion++;
   clearTimeout(manualEvalTimer); manualEvalTimer = null;
@@ -571,25 +786,31 @@ function leaveManualMode() {
 
 function setManualControls() {
   document.body.classList.toggle('manual-mode', manualMode);
-  byId('manual-toggle').setAttribute('aria-pressed', String(manualMode));
+  document.body.classList.toggle('recording-mode', recordingMode);
+  byId('recording-panel').hidden = !recordingMode && !reviewingRecording;
+  byId('recording-toggle').setAttribute('aria-pressed', String(recordingMode || reviewingRecording));
+  byId('recording-toggle').textContent = recordingMode ? 'العودة للتحليل' : '⏺ تسجيل مباراة واقعية';
+  byId('manual-toggle').setAttribute('aria-pressed', String(manualMode && !recordingMode));
   byId('manual-toggle').textContent = manualMode ? '📋 مراجعة المباراة' : '♟ تحليل يدوي';
-  byId('manual-panel').hidden = !manualMode;
+  byId('manual-panel').hidden = !manualMode || recordingMode;
   byId('analyze-btn').hidden = manualMode || analysisRunning;
   byId('analyze-btn').disabled = manualSearchActive || hintRunning;
   byId('hint-btn').disabled = analysisRunning || hintRunning;
   byId('board').setAttribute('role', manualMode ? 'group' : 'img');
   byId('board').setAttribute('aria-label', manualMode ? 'رقعة تفاعلية، اختر قطعة ثم مربع الوصول' : 'رقعة الشطرنج');
-  document.querySelector('.review-title').innerHTML = `<span aria-hidden="true">★</span> ${manualMode ? 'تحليل الوضعية' : 'مراجعة المباراة'}`;
+  document.querySelector('.review-title').innerHTML = `<span aria-hidden="true">★</span> ${recordingMode ? 'تسجيل مباراة واقعية' : manualMode ? 'تحليل الوضعية' : 'مراجعة المباراة'}`;
   for (const color of ['white', 'black']) {
     const key = color === 'white' ? 'White' : 'Black';
-    byId(`${color}-name`).textContent = manualMode ? (color === 'white' ? 'الأبيض' : 'الأسود') : (game?.headers[key] || (color === 'white' ? 'الأبيض' : 'الأسود'));
+    byId(`${color}-name`).textContent = recordingMode ? recordingSession[color] : manualMode ? (color === 'white' ? 'الأبيض' : 'الأسود') : (game?.headers[key] || (color === 'white' ? 'الأبيض' : 'الأسود'));
     byId(`${color}-elo`).textContent = manualMode ? color.toUpperCase() : (game?.headers[`${key}Elo`] ? `ELO ${game.headers[`${key}Elo`]}` : color.toUpperCase());
   }
+  if (recordingMode || reviewingRecording) renderRecordingPanel();
   if (manualMode) renderManualSummary();
 }
 
 function renderManualSummary() {
   if (!manualMode) return;
+  if (recordingMode) { renderRecordingPanel(); return; }
   const board = manualSession.board();
   const summary = positionSummary(board, manualEvaluation);
   byId('manual-leader').textContent = summary.title;
@@ -604,6 +825,7 @@ function renderManualSummary() {
 }
 
 function requestManualEvaluation() {
+  if (recordingMode) { renderRecordingPanel(); return; }
   status('جارٍ تقييم الوضعية الحالية…', 'info');
   manualEvalVersion++;
   selectedSquare = null;
@@ -615,7 +837,7 @@ function requestManualEvaluation() {
 }
 
 async function evaluateManualPosition() {
-  if (!manualMode || manualSearchActive) return;
+  if (recordingMode || !manualMode || manualSearchActive) return;
   const version = manualEvalVersion;
   const board = manualSession.board();
   const fen = board.fen();
@@ -692,7 +914,7 @@ async function evaluateManualPosition() {
   } finally {
     manualSearchActive = false;
     if (!manualMode) byId('analyze-btn').disabled = analysisRunning || hintRunning;
-    else if (version !== manualEvalVersion && !manualEvalTimer) evaluateManualPosition();
+    else if (!recordingMode && version !== manualEvalVersion && !manualEvalTimer) evaluateManualPosition();
   }
 }
 
@@ -701,6 +923,16 @@ function playManualMove(input) {
   try {
     const prevEval = manualEvaluation;
     const move = manualSession.play(input);
+    if (recordingMode) {
+      playMoveSound(Boolean(move.captured));
+      selectedSquare = null;
+      byId('recording-error').textContent = '';
+      byId('recording-move-input').value = '';
+      saveRecording();
+      renderBoard(); renderMoves(); updateActiveMove();
+      if (recordingSession.finished) void reviewRecording();
+      return;
+    }
     move.prevEval = prevEval;
 
     // Check if it's a known book opening move immediately
@@ -720,13 +952,14 @@ function playManualMove(input) {
     renderMoves();
     requestManualEvaluation();
     updateActiveMove();
-  } catch (err) { byId('manual-error').textContent = err.message; }
+  } catch (err) { byId(recordingMode ? 'recording-error' : 'manual-error').textContent = err.message; }
 }
 
 function navigateManual(cursor) {
   if (manualSession.cursor === cursor) return;
   const before = manualSession.cursor;
   manualSession.jump(cursor);
+  if (recordingMode) { selectedSquare = null; saveRecording(); }
   if (before !== manualSession.cursor) playMoveSound();
   manualShowBest = false;
   byId('manual-error').textContent = '';
@@ -760,7 +993,7 @@ function chooseManualDestination(from, to) {
 }
 
 function selectManualSquare(square) {
-  if (!manualMode || Date.now() - manualDragTime < 120) return;
+  if (!manualMode || Date.now() - manualDragTime < 120 || (recordingMode && !recordingSession.canPlay)) return;
   if (selectedSquare && chooseManualDestination(selectedSquare, square)) return;
   const board = manualSession.board();
   const piece = board.get(square);
@@ -983,7 +1216,7 @@ function renderBoard() {
         pieceWrap.dataset.piece = entry.piece.color + entry.piece.type;
         pieceWrap.innerHTML = svgCode;
         const isTurnPiece = manualMode && manualBoard
-          ? (entry.piece.color === manualBoard.turn?.() && !manualBoard.isGameOver?.())
+          ? (entry.piece.color === manualBoard.turn?.() && !manualBoard.isGameOver?.() && (!recordingMode || recordingSession.canPlay))
           : (entry.piece.color === currentTurn);
         if (isTurnPiece) {
           pieceWrap.draggable = true;
@@ -1404,6 +1637,7 @@ function analyzePosition(fen, depth, { multiPv = 1, searchMove = null, positionC
 
 // Interactive Best Move Calculation for Current Position
 async function showBestMoveHint() {
+  if (recordingMode) return;
   if (manualMode) {
     manualShowBest = true;
     evaluateManualPosition();
@@ -1545,6 +1779,9 @@ function displayResults() {
 
 function setAnalyzing(active) {
   analysisRunning = active;
+  byId('recording-toggle').disabled = active;
+  byId('recording-history-new').disabled = active;
+  if (reviewingRecording || recordingMode) renderRecordingPanel();
   byId('manual-toggle').disabled = active;
   byId('hint-btn').disabled = active;
   byId('open-pgn-btn').disabled = active;
@@ -1634,6 +1871,8 @@ async function startAnalysis() {
     }
 
     analyses = buildResult(evals, playedScores);
+    if (reviewingRecording && recordingSession) saveRecording({ ...analyses,
+      evals: analyses.evals.map(({ cpWhite, depth, best, bestSan }) => ({ cpWhite, depth, best, bestSan })) });
     displayResults();
     status(`اكتمل التحليل بنجاح · عدد النقلات: ${fullMoveCount(gameSnapshot.moves.length)} · العمق: ${depth}.`, 'success');
   } catch (err) {
@@ -1754,6 +1993,46 @@ function handleFileInput(e) {
 
 byId('pgn-file').addEventListener('change', handleFileInput);
 byId('pgn-modal-file').addEventListener('change', handleFileInput);
+
+byId('recording-toggle').addEventListener('click', () => recordingMode ? leaveManualMode() : enterRecordingMode());
+byId('recording-new').addEventListener('click', newRecording);
+byId('recording-history-new').addEventListener('click', newRecording);
+byId('recording-history-btn').addEventListener('click', () => {
+  renderRecordingHistory(); byId('recording-history-dialog').showModal();
+});
+byId('recording-history-close').addEventListener('click', () => byId('recording-history-dialog').close());
+byId('recording-download').addEventListener('click', () => downloadRecording());
+byId('recording-review').addEventListener('click', () => { void reviewRecording(true); });
+byId('recording-undo').addEventListener('click', () => {
+  if (analysisRunning || !recordingSession?.moves.length) return;
+  recordingSession.undo();
+  enterRecordingMode();
+});
+byId('recording-resume').addEventListener('click', () => {
+  if (analysisRunning || !recordingSession) return;
+  try { recordingSession.resume(); enterRecordingMode(); }
+  catch (error) { byId('recording-error').textContent = error.message; }
+});
+for (const id of ['recording-title', 'recording-white', 'recording-black']) byId(id).addEventListener('change', syncRecordingNames);
+byId('recording-move-form').addEventListener('submit', event => {
+  event.preventDefault(); playManualMove(byId('recording-move-input').value);
+});
+byId('recording-finish').addEventListener('click', () => {
+  if (!recordingMode || !recordingSession?.moves.length || recordingSession.finished) return;
+  byId('recording-result').value = '';
+  byId('recording-finish-dialog').showModal();
+});
+byId('recording-finish-cancel').addEventListener('click', () => byId('recording-finish-dialog').close());
+byId('recording-finish-form').addEventListener('submit', event => {
+  event.preventDefault();
+  if (!recordingMode || !recordingSession) return;
+  try {
+    recordingSession.finish(byId('recording-result').value);
+    saveRecording();
+    byId('recording-finish-dialog').close();
+    void reviewRecording();
+  } catch (error) { byId('recording-error').textContent = error.message; }
+});
 
 byId('manual-toggle').addEventListener('click', () => manualMode ? leaveManualMode() : enterManualMode());
 byId('manual-new').addEventListener('click', () => enterManualMode(true));
@@ -1896,13 +2175,19 @@ new ResizeObserver(entries => {
 initEditorPalette();
 byId('pgn-text').value = DEMO;
 loadGame(DEMO);
-enterManualMode(true);
+try {
+  if (recordingHistory.activeId) recordingSession = recordingHistory.open(recordingHistory.activeId);
+} catch { recordingSaveError = 'تعذر استعادة آخر مباراة. يمكنك فتح مباراة أخرى من السجل.'; }
+if (recordingSession?.finished && recordingSession.moves.length) void reviewRecording();
+else if (recordingSession) enterRecordingMode();
+else enterManualMode(true);
 // A position shared by the browser extension opens as an editable board.
 function loadSharedPosition() {
   try {
     const sharedFen = new URLSearchParams(location.hash.slice(1)).get('fen');
     if (!sharedFen) return;
     const session = new ManualSession(sharedFen);
+    if (recordingMode || reviewingRecording) leaveManualMode();
     if (!manualMode) enterManualMode(true);
     if (!manualMode) return status('أوقف التحليل الحالي أولًا لفتح الوضعية المرسلة.', 'error');
     manualSession = session;
@@ -1992,6 +2277,7 @@ function applyPositionFromScreenshot(fen) {
     if (analysisRunning || hintRunning) return;
     const safeFen = ensureKingsInFen(fen);
     const session = new ManualSession(safeFen);
+    if (recordingMode || reviewingRecording) leaveManualMode();
     if (!manualMode) enterManualMode(true);
     manualSession = session;
     // The chosen side to move sits at the bottom, so the best move reads from their view.
