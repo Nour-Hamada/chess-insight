@@ -46,6 +46,7 @@ let analysisRunning = false;
 let hintRunning = false;
 let searchRunning = false;
 let manualMode = false;
+let resettingBoard = false;
 let manualSession = null;
 let recordingMode = false;
 let reviewingRecording = false;
@@ -753,7 +754,7 @@ function setManualControls() {
   byId('analyze-btn').hidden = manualMode || analysisRunning;
   byId('analyze-btn').disabled = manualSearchActive || hintRunning;
   byId('hint-btn').hidden = recordingMode;
-  byId('hint-btn').disabled = recordingMode || analysisRunning || hintRunning;
+  byId('hint-btn').disabled = resettingBoard || recordingMode || analysisRunning || hintRunning;
   byId('board').setAttribute('role', manualMode ? 'group' : 'img');
   byId('board').setAttribute('aria-label', manualMode ? 'رقعة تفاعلية، اختر قطعة ثم مربع الوصول' : 'رقعة الشطرنج');
   document.querySelector('.review-title').innerHTML = `<span aria-hidden="true">★</span> ${recordingMode ? 'تسجيل مباراة واقعية' : manualMode ? 'تحليل الوضعية' : 'مراجعة المباراة'}`;
@@ -779,7 +780,7 @@ function renderManualSummary() {
     : `دور ${board.turn() === 'w' ? 'الأبيض' : 'الأسود'}${board.inCheck() ? ' · كش' : ''}${manualEvaluation ? ` · العمق ${manualEvaluation.depth || '—'}` : ''}`;
   byId('manual-move-input').disabled = terminal;
   byId('manual-move-form').querySelector('button').disabled = terminal;
-  byId('hint-btn').disabled = terminal;
+  byId('hint-btn').disabled = terminal || resettingBoard;
 }
 
 function requestManualEvaluation() {
@@ -795,7 +796,7 @@ function requestManualEvaluation() {
 }
 
 async function evaluateManualPosition() {
-  if (recordingMode || !manualMode || manualSearchActive) return;
+  if (resettingBoard || recordingMode || !manualMode || manualSearchActive) return;
   const version = manualEvalVersion;
   const board = manualSession.board();
   const fen = board.fen();
@@ -872,7 +873,7 @@ async function evaluateManualPosition() {
   } finally {
     manualSearchActive = false;
     if (!manualMode) byId('analyze-btn').disabled = analysisRunning || hintRunning;
-    else if (!recordingMode && version !== manualEvalVersion && !manualEvalTimer) evaluateManualPosition();
+    else if (!resettingBoard && !recordingMode && version !== manualEvalVersion && !manualEvalTimer) evaluateManualPosition();
   }
 }
 
@@ -1599,7 +1600,7 @@ function analyzePosition(fen, depth, { multiPv = 1, searchMove = null, positionC
 
 // Interactive Best Move Calculation for Current Position
 async function showBestMoveHint() {
-  if (recordingMode) return;
+  if (recordingMode || resettingBoard) return;
   if (manualMode) {
     manualShowBest = true;
     evaluateManualPosition();
@@ -1615,6 +1616,7 @@ async function showBestMoveHint() {
     return;
   }
 
+  const hintRun = runId;
   hintRunning = true;
   byId('hint-btn').disabled = true;
   byId('analyze-btn').disabled = true;
@@ -1629,7 +1631,9 @@ async function showBestMoveHint() {
   try {
     await ensureEngine();
     const depth = Number(byId('depth-select').value) || 16;
+    if (hintRun !== runId || manualMode) return;
     const res = await analyzePosition(fen, depth);
+    if (hintRun !== runId || manualMode) return;
 
     if (res.best && res.best !== '(none)') {
       const from = res.best.slice(0, 2);
@@ -1656,8 +1660,9 @@ async function showBestMoveHint() {
       if (hintBanner) hintBanner.textContent = 'لا توجد نقلات قانونية متاحة.';
     }
   } catch (err) {
-    if (hintBanner) hintBanner.textContent = 'تعذر حساب أفضل نقلة: ' + err.message;
+    if (hintRun === runId && hintBanner) hintBanner.textContent = 'تعذر حساب أفضل نقلة: ' + err.message;
   } finally {
+    if (hintRun !== runId) return;
     hintRunning = false;
     byId('hint-btn').disabled = false;
     byId('analyze-btn').disabled = false;
@@ -1828,6 +1833,7 @@ async function startAnalysis() {
     }
 
     if (abortRequested || id !== runId) {
+      if (id !== runId) return;
       status('تم إيقاف التحليل. يمكنك إعادة المحاولة في أي وقت.', 'warning');
       return;
     }
@@ -1838,6 +1844,7 @@ async function startAnalysis() {
     displayResults();
     status(`اكتمل التحليل بنجاح · عدد النقلات: ${fullMoveCount(gameSnapshot.moves.length)} · العمق: ${depth}.`, 'success');
   } catch (err) {
+    if (id !== runId) return;
     if (abortRequested) status('تم إيقاف التحليل.', 'warning');
     else { status(err.message || 'حدث خطأ أثناء التحليل.', 'error'); console.error(err); }
   } finally {
@@ -1955,6 +1962,43 @@ function handleFileInput(e) {
 
 byId('pgn-file').addEventListener('change', handleFileInput);
 byId('pgn-modal-file').addEventListener('change', handleFileInput);
+
+async function resetBoardToStart() {
+  const homeRun = ++runId;
+  resettingBoard = true;
+  abortRequested = true;
+  manualEvalVersion++;
+  clearTimeout(manualEvalTimer); manualEvalTimer = null;
+  worker?.postMessage('stop');
+  if (recordingSession) saveRecording();
+  try { recordingHistory.clearSelection(); } catch {}
+  recordingSession = null;
+  recordingMode = false; reviewingRecording = false; editorMode = false;
+  manualMode = true; manualSession = new ManualSession(START_FEN);
+  selectedSquare = null; pendingPromotion = null; currentHint = null;
+  manualEvaluation = null; manualShowBest = false; hintRunning = false;
+  position = 0; lastRenderedPosition = 0; flipped = false;
+  byId('editor-bar').hidden = true;
+  byId('manual-error').textContent = ''; byId('manual-move-input').value = '';
+  for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+  setAnalyzing(false); resetResults(); setManualControls(); setTab('moves'); renderAll();
+  setToolsOpen(false);
+  status('رقعة البداية جاهزة. مبارياتك السابقة محفوظة في السجل.', 'success');
+  while (searchRunning || manualSearchActive) {
+    await pause(30);
+    if (homeRun !== runId) return;
+    if (recordingMode || !manualMode || editorMode) {
+      resettingBoard = false; setManualControls(); return;
+    }
+  }
+  if (homeRun !== runId) return;
+  resettingBoard = false; setManualControls();
+  if (manualMode && !recordingMode && !editorMode) requestManualEvaluation();
+}
+byId('home-btn').addEventListener('click', () => { void resetBoardToStart(); });
+byId('pgn-upload-tool').addEventListener('keydown', event => {
+  if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); byId('pgn-file').click(); }
+});
 
 function setToolsOpen(open) {
   document.body.classList.toggle('tools-open', open);

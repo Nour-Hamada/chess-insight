@@ -147,3 +147,22 @@ test('storage failure preserves the current-tab history so PGN can still be down
   assert.equal(history.list().length, 1);
   assert.equal(parse(history.open(session.id)).history()[0], 'e4');
 });
+
+
+test('returning home clears the active selection and preserves games and their analysis on reload', () => {
+  const storage = memoryStorage(); const history = new RecordingHistory(storage);
+  const first = play(new RecordingSession({ title: 'مباراة محفوظة' }), ['e4', 'e5']);
+  first.finish('1/2-1/2');
+  const analysis = { counts: { w: {}, b: {} }, moves: [{}, {}], evals: [{}, {}, {}] };
+  history.save(first, analysis);
+  const second = play(new RecordingSession(), ['d4']); history.save(second);
+  history.clearSelection();
+  const restored = new RecordingHistory(storage);
+  assert.equal(restored.activeId, null);
+  assert.equal(restored.list().length, 2);
+  assert.equal(restored.open(first.id).title, 'مباراة محفوظة');
+  assert.deepEqual(restored.analysisFor(restored.open(first.id)), analysis);
+  assert.equal(restored.open(second.id).moves.length, 1);
+  restored.save(restored.open(second.id));
+  assert.equal(new RecordingHistory(storage).activeId, second.id);
+});
