@@ -164,6 +164,11 @@ export class RecordingHistory {
     this.storage.setItem(RECORDING_HISTORY_KEY, JSON.stringify({ version: 1, activeId, records }));
   }
 
+  clearSelection() {
+    this.activeId = null;
+    this.storage.setItem(RECORDING_HISTORY_KEY, JSON.stringify({ version: 1, activeId: null, records: this.records }));
+  }
+
   analysisFor(session) {
     const record = this.get(session.id);
     const analysis = record?.analysis;
