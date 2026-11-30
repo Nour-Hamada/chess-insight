@@ -1,5 +1,6 @@
 import { Chess } from 'chess.js';
 import { getPieceSvg } from './pieces.js';
+import { createHistoryCard } from './history-view.js';
 import './style.css';
 import { getMoveBadgeSvg } from './badge-icons.js';
 import { winChance, toUci, isBookMove, classifyMove, parseEngineLine } from './review.js';
@@ -646,26 +647,17 @@ function renderRecordingHistory() {
   root.replaceChildren();
   byId('recording-history-error').textContent = recordingSaveError;
   const records = recordingHistory.list();
-  if (!records.length) {
-    const empty = document.createElement('p');
-    empty.className = 'manual-instructions'; empty.textContent = 'لا توجد مباريات مسجلة بعد. ابدأ تسجيل مباراتك الأولى.';
-    root.appendChild(empty);
-  }
   for (const record of records) {
     let session;
     try { session = recordingHistory.open(record.session.id); } catch { continue; }
-    const card = document.createElement('article');
-    card.className = 'recording-history-card'; card.dataset.recordingId = session.id;
-    const label = document.createElement('label');
-    label.className = 'recording-field'; label.textContent = 'اسم المباراة';
-    const name = document.createElement('input');
-    name.value = session.title; name.maxLength = 120; name.setAttribute('aria-label', 'اسم المباراة المحفوظة');
-    name.disabled = analysisRunning && session.id === recordingSession?.id;
-    name.addEventListener('change', () => {
-      try {
-        session.rename(name.value);
+    root.appendChild(createHistoryCard(document, {
+      session, analysis: recordingHistory.analysisFor(session),
+      selected: session.id === recordingHistory.activeId,
+      busy: analysisRunning || hintRunning,
+      renameDisabled: analysisRunning && session.id === recordingSession?.id,
+      onRename: value => {
+        session.rename(value);
         recordingHistory.save(session, undefined, false);
-        name.value = session.title;
         if (recordingSession?.id === session.id) {
           recordingSession.rename(session.title);
           if (recordingMode || reviewingRecording) {
@@ -673,30 +665,26 @@ function renderRecordingHistory() {
             syncRecordingNames();
           }
         }
-      } catch { byId('recording-history-error').textContent = 'تعذر حفظ الاسم. نزّل PGN للاحتفاظ بالمباراة.'; }
-    });
-    label.appendChild(name);
-    const meta = document.createElement('p');
-    meta.className = 'recording-history-meta';
-    meta.textContent = `${session.date} · ${session.white} — ${session.black} · ${session.moves.length} نقلة · ${session.finished ? session.result : 'قيد التسجيل'}${record.analysis ? ' · التحليل محفوظ' : ''}`;
-    const actions = document.createElement('div'); actions.className = 'recording-actions';
-    const open = document.createElement('button'); open.type = 'button'; open.className = 'btn btn-secondary';
-    open.textContent = session.finished ? 'فتح المباراة والتحليل' : 'متابعة التسجيل';
-    open.disabled = analysisRunning || hintRunning;
-    open.addEventListener('click', () => {
-      if (analysisRunning || hintRunning) return;
-      if (recordingSession) saveRecording();
-      recordingSession = recordingHistory.open(session.id);
-      saveRecording();
-      byId('recording-history-dialog').close();
-      if (recordingSession.finished && recordingSession.moves.length) void reviewRecording();
-      else enterRecordingMode();
-    });
-    const download = document.createElement('button'); download.type = 'button'; download.className = 'btn btn-secondary';
-    download.textContent = 'تنزيل PGN'; download.disabled = !session.moves.length;
-    download.addEventListener('click', () => downloadRecording(recordingHistory.open(session.id)));
-    actions.append(open, download); card.append(label, meta, actions); root.appendChild(card);
+        return session.title;
+      },
+      onOpen: () => {
+        if (analysisRunning || hintRunning) return;
+        if (recordingSession) saveRecording();
+        recordingSession = recordingHistory.open(session.id);
+        saveRecording();
+        byId('recording-history-dialog').close();
+        if (recordingSession.finished && recordingSession.moves.length) void reviewRecording();
+        else enterRecordingMode();
+      },
+      onDownload: () => downloadRecording(recordingHistory.open(session.id)),
+    }));
   }
+  if (!root.children.length) {
+    const empty = document.createElement('p');
+    empty.className = 'history-empty'; empty.textContent = 'لا توجد مباريات بعد. سجّل مباراتك الأولى لتظهر هنا.';
+    root.appendChild(empty);
+  }
+  byId('recording-history-count').textContent = `${root.querySelectorAll('.recording-history-card').length} مباراة`;
   byId('recording-history-new').disabled = analysisRunning || hintRunning;
 }
 
@@ -758,13 +746,14 @@ function setManualControls() {
   document.body.classList.toggle('recording-mode', recordingMode);
   byId('recording-panel').hidden = !recordingMode && !reviewingRecording;
   byId('recording-toggle').setAttribute('aria-pressed', String(recordingMode || reviewingRecording));
-  byId('recording-toggle').textContent = recordingMode ? 'العودة للتحليل' : '⏺ تسجيل مباراة واقعية';
+  byId('recording-toggle').querySelector('.tool-label').textContent = recordingMode ? 'الخروج من التسجيل' : 'تسجيل مباراة';
   byId('manual-toggle').setAttribute('aria-pressed', String(manualMode && !recordingMode));
-  byId('manual-toggle').textContent = manualMode ? '📋 مراجعة المباراة' : '♟ تحليل يدوي';
+  byId('manual-toggle').querySelector('.tool-label').textContent = manualMode && !recordingMode ? 'مراجعة المباراة' : 'تحليل يدوي';
   byId('manual-panel').hidden = !manualMode || recordingMode;
   byId('analyze-btn').hidden = manualMode || analysisRunning;
   byId('analyze-btn').disabled = manualSearchActive || hintRunning;
-  byId('hint-btn').disabled = analysisRunning || hintRunning;
+  byId('hint-btn').hidden = recordingMode;
+  byId('hint-btn').disabled = recordingMode || analysisRunning || hintRunning;
   byId('board').setAttribute('role', manualMode ? 'group' : 'img');
   byId('board').setAttribute('aria-label', manualMode ? 'رقعة تفاعلية، اختر قطعة ثم مربع الوصول' : 'رقعة الشطرنج');
   document.querySelector('.review-title').innerHTML = `<span aria-hidden="true">★</span> ${recordingMode ? 'تسجيل مباراة واقعية' : manualMode ? 'تحليل الوضعية' : 'مراجعة المباراة'}`;
@@ -1966,6 +1955,23 @@ function handleFileInput(e) {
 
 byId('pgn-file').addEventListener('change', handleFileInput);
 byId('pgn-modal-file').addEventListener('change', handleFileInput);
+
+function setToolsOpen(open) {
+  document.body.classList.toggle('tools-open', open);
+  byId('tools-toggle').setAttribute('aria-expanded', String(open));
+  if (!open && matchMedia('(max-width: 700px)').matches) byId('tools-toggle').focus();
+}
+byId('tools-toggle').addEventListener('click', () => setToolsOpen(!document.body.classList.contains('tools-open')));
+byId('tools-close').addEventListener('click', () => setToolsOpen(false));
+byId('tools-backdrop').addEventListener('click', () => setToolsOpen(false));
+byId('action-sidebar').addEventListener('click', event => {
+  if (event.target.closest('.sidebar-actions button, .sidebar-actions label')) setToolsOpen(false);
+});
+window.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && document.body.classList.contains('tools-open')) {
+    event.preventDefault(); event.stopImmediatePropagation(); setToolsOpen(false);
+  }
+}, true);
 
 byId('recording-toggle').addEventListener('click', () => recordingMode ? leaveManualMode() : enterRecordingMode());
 byId('recording-new').addEventListener('click', newRecording);
