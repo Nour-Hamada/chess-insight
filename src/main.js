@@ -5,6 +5,7 @@ import { getMoveBadgeSvg } from './badge-icons.js';
 import { winChance, toUci, isBookMove, classifyMove, parseEngineLine } from './review.js';
 import { ManualSession, positionSummary } from './manual.js';
 import { RecordingSession, RecordingHistory } from './recording.js';
+import { ChessSoundPlayer, moveSoundKind } from './sound.js';
 import { initScreenshotFeature } from './screenshot.js';
 
 const START_FEN = new Chess().fen();
@@ -72,11 +73,10 @@ let previousTab = 'review';
 const manualEvalCache = new Map();
 let currentHint = null; // { fen, uci, from, to, san, cpText }
 let lastRenderedPosition = 0;
-let audioContext = null;
-let lastSoundTime = -Infinity;
-const moveSoundBuffers = new Map();
 let soundEnabled = true;
 try { soundEnabled = localStorage.getItem('chess-insight-sound') !== 'off'; } catch {}
+const soundPlayer = new ChessSoundPlayer({ baseUrl: new URL('./sounds/', window.location.href), enabled: soundEnabled });
+void soundPlayer.preload();
 
 const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 // A full move consists of White's move and Black's reply. Keep ply indices
@@ -303,47 +303,15 @@ function drawMoveArrow(grid, from, to) {
 function updateSoundControl() {
   const button = byId('sound-toggle');
   button.textContent = soundEnabled ? '🔊' : '🔇';
-  button.title = soundEnabled ? 'إيقاف صوت النقلات' : 'تشغيل صوت النقلات';
+  button.title = soundEnabled ? 'إيقاف أصوات اللعبة' : 'تشغيل أصوات اللعبة';
   button.setAttribute('aria-label', button.title);
   button.setAttribute('aria-pressed', String(soundEnabled));
 }
 
-// Real wooden-board recordings by Jeff Final Boss, CC0 (see sounds/CREDITS.txt).
-const recordedAudio = new Map(['move', 'capture'].map(key => [key,
-  fetch(new URL(`./sounds/${key}.mp3`, window.location.href)).then(response => {
-    if (!response.ok) throw new Error('Audio unavailable');
-    return response.arrayBuffer();
-  }).catch(() => null)
-]));
-
-function playMoveSound(capture = false) {
-  if (!soundEnabled) return;
-  try {
-    const AudioEngine = window.AudioContext || window.webkitAudioContext;
-    if (!AudioEngine) return;
-    audioContext ||= new AudioEngine();
-    const now = audioContext.currentTime;
-    if (now - lastSoundTime < 0.075) return;
-    lastSoundTime = now;
-    const key = capture ? 'capture' : 'move';
-    const ready = audioContext.state === 'suspended' ? audioContext.resume() : Promise.resolve();
-    ready.then(async () => {
-      if (!soundEnabled) return;
-      if (!moveSoundBuffers.has(key)) {
-        moveSoundBuffers.set(key, recordedAudio.get(key).then(bytes => bytes ? audioContext.decodeAudioData(bytes.slice(0)) : null));
-      }
-      const buffer = await moveSoundBuffers.get(key);
-      if (!buffer || !soundEnabled) return;
-      const source = audioContext.createBufferSource();
-      const volume = audioContext.createGain();
-      source.buffer = buffer; volume.gain.value = 0.7;
-      source.connect(volume).connect(audioContext.destination);
-      source.onended = () => { source.disconnect(); volume.disconnect(); };
-      source.start();
-    }).catch(() => {});
-  } catch {} // A sound must never block navigation.
+// Captures, terminal moves and normal moves have separate wooden sound banks.
+function playMoveSound(move = null, gameOver = false, forward = true) {
+  void soundPlayer.play(moveSoundKind(move, { gameOver, forward }));
 }
-
 
 function fenToPieces(fen) {
   const placement = (fen || '').trim().split(/\s+/)[0];
@@ -642,6 +610,7 @@ async function reviewRecording(force = false) {
   byId('pgn-text').value = pgn;
   reviewingRecording = true;
   position = game.moves.length;
+  lastRenderedPosition = position; // Opening a saved review is not a newly played move.
   setManualControls(); setTab('review');
   const savedAnalysis = !force && recordingHistory.analysisFor(session);
   if (savedAnalysis) {
@@ -924,7 +893,7 @@ function playManualMove(input) {
     const prevEval = manualEvaluation;
     const move = manualSession.play(input);
     if (recordingMode) {
-      playMoveSound(Boolean(move.captured));
+      playMoveSound(move, manualSession.board().isGameOver());
       selectedSquare = null;
       byId('recording-error').textContent = '';
       byId('recording-move-input').value = '';
@@ -943,7 +912,7 @@ function playManualMove(input) {
       move.winLoss = 0;
     }
 
-    playMoveSound(Boolean(move.captured));
+    playMoveSound(move, manualSession.board().isGameOver());
     selectedSquare = null;
     manualShowBest = false;
     byId('manual-error').textContent = '';
@@ -960,7 +929,10 @@ function navigateManual(cursor) {
   const before = manualSession.cursor;
   manualSession.jump(cursor);
   if (recordingMode) { selectedSquare = null; saveRecording(); }
-  if (before !== manualSession.cursor) playMoveSound();
+  if (before !== manualSession.cursor) {
+    const soundedMove = manualSession.moves[Math.max(before, manualSession.cursor) - 1];
+    playMoveSound(soundedMove, manualSession.board().isGameOver(), manualSession.cursor > before);
+  }
   manualShowBest = false;
   byId('manual-error').textContent = '';
   renderBoard();
@@ -1110,7 +1082,8 @@ function renderBoard() {
 
   if (!manualMode && position !== lastRenderedPosition) {
     const soundedMove = game?.moves[Math.max(position, lastRenderedPosition) - 1];
-    playMoveSound(Boolean(soundedMove?.captured));
+    const ended = position === game?.moves.length && ['1-0', '0-1', '1/2-1/2'].includes(game.headers.Result);
+    playMoveSound(soundedMove, ended, position > lastRenderedPosition);
     lastRenderedPosition = position;
   }
   const focusedSquare = manualMode ? document.activeElement?.closest('.square')?.dataset.square : null;
@@ -2028,6 +2001,7 @@ byId('recording-finish-form').addEventListener('submit', event => {
   if (!recordingMode || !recordingSession) return;
   try {
     recordingSession.finish(byId('recording-result').value);
+    void soundPlayer.play('end');
     saveRecording();
     byId('recording-finish-dialog').close();
     void reviewRecording();
@@ -2066,6 +2040,7 @@ byId('cancel-btn').addEventListener('click', cancelAnalysis);
 byId('hint-btn').addEventListener('click', showBestMoveHint);
 byId('sound-toggle').addEventListener('click', () => {
   soundEnabled = !soundEnabled;
+  soundPlayer.setEnabled(soundEnabled);
   try { localStorage.setItem('chess-insight-sound', soundEnabled ? 'on' : 'off'); } catch {}
   updateSoundControl();
   if (soundEnabled) playMoveSound();
