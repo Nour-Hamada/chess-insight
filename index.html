@@ -6,20 +6,20 @@
   <meta name="theme-color" content="#111419" />
   <meta name="description" content="حلّل مباراة الشطرنج مجاناً باستخدام Stockfish 19 داخل متصفحك بدون خوادم. تقييم كل نقلة، الدقة، ومنحنى الأفضلية." />
   <title>Chess Insight v2.1 — تسجيل وتحليل مباريات الشطرنج</title>
-  <script type="module" crossorigin src="./assets/index-BOzSSls7.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-bTNr6Uwm.css">
+  <script type="module" crossorigin src="./assets/index-D6UEoHqv.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-C1GitwbW.css">
 </head>
 <body>
   <div class="app-layout">
     <!-- Header -->
     <header class="app-header">
-      <div class="header-brand">
+      <button id="home-btn" class="header-brand" type="button" aria-label="Chess Insight — العودة إلى البداية" title="العودة إلى رقعة البداية">
         <div class="logo-mark" aria-hidden="true">♞</div>
         <div class="logo-text">
           <strong>CHESS<span class="logo-accent">INSIGHT <span class="app-version">v2.1</span></span></strong>
           <span class="logo-sub">استوديو تحليل المباريات</span>
         </div>
-      </div>
+      </button>
 
       <button id="tools-toggle" class="btn btn-secondary tools-toggle" type="button" aria-expanded="false" aria-controls="action-sidebar">☰ الأدوات</button>
         <div class="engine-badge">
@@ -40,16 +40,36 @@
           </svg>
         </div>
         <nav class="sidebar-actions" aria-label="إجراءات الشطرنج">
-        <button id="recording-toggle" class="btn btn-secondary header-btn" type="button" aria-pressed="false"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5H5v14h14v-3M14 3h7v7M21 3 10 14"/></svg><span class="tool-label">تسجيل مباراة</span></button>
-        <button id="recording-history-btn" class="btn btn-secondary header-btn" type="button"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v15H4zM8 2v6M16 2v6M4 10h16M8 14h2M14 14h2"/></svg><span class="tool-label">سجل المباريات</span></button>
-        <button id="open-screenshot-btn" class="btn btn-secondary header-btn highlight-btn" type="button" title="لصق أو رفع سكرين شوت رقعة الشطرنج"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14H4zM4 15l5-5 5 5 3-3 3 3M16 8h.01"/></svg><span class="tool-label">لصق صورة</span></button>
-        <button id="header-camera-btn" class="btn btn-secondary header-btn highlight-btn" type="button" title="فتح الكاميرا لتصوير رقعة الشطرنج فوراً"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v13H3zM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0"/></svg><span class="tool-label">الكاميرا</span></button>
-        <button id="header-clear-btn" class="btn btn-secondary header-btn" type="button" title="إفراغ الرقعة بالكامل لتشكيل وضعية جديدة"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg><span class="tool-label">إفراغ الرقعة</span></button>
-        <button id="header-editor-btn" class="btn btn-secondary header-btn" type="button" title="وضع القطع يدوياً وتعديل الرقعة"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 17 12-12 4 4L7 21H3zM13 7l4 4M16 4l2-2 4 4-2 2"/></svg><span class="tool-label">وضع القطع</span></button>
-        <button id="manual-toggle" class="btn btn-secondary header-btn" type="button" aria-pressed="false"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v16H4zM4 12h16M12 4v16M8 8h.01M16 16h.01"/></svg><span class="tool-label">تحليل يدوي</span></button>
-        <button id="open-pgn-btn" class="btn btn-secondary header-btn" type="button" title="إدخال أو تعديل PGN"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h10l4 4v14H5zM14 3v5h5M8 12h8M8 16h6"/></svg><span class="tool-label">إدخال PGN</span></button>
-        <label class="btn btn-secondary header-btn upload-label" for="pgn-file" title="رفع ملف PGN"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16v5h16v-5M12 16V3m-5 5 5-5 5 5"/></svg><span class="tool-label">رفع PGN</span></label>
-        <input id="pgn-file" type="file" accept=".pgn,text/plain" hidden />
+          <section class="tool-group tool-group-modes" aria-labelledby="tool-group-modes">
+            <h2 id="tool-group-modes" class="tool-group-title">التحليل والتسجيل</h2>
+            <div class="tool-group-grid">
+              <button id="manual-toggle" class="btn btn-secondary header-btn" type="button" aria-pressed="false"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v16H4zM4 12h16M12 4v16M8 8h.01M16 16h.01"/></svg><span class="tool-label">تحليل يدوي</span></button>
+              <button id="recording-toggle" class="btn btn-secondary header-btn" type="button" aria-pressed="false"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5H5v14h14v-3M14 3h7v7M21 3 10 14"/></svg><span class="tool-label">تسجيل مباراة</span></button>
+            </div>
+          </section>
+          <section class="tool-group tool-group-import" aria-labelledby="tool-group-import">
+            <h2 id="tool-group-import" class="tool-group-title">استيراد للتحليل</h2>
+            <div class="tool-group-grid">
+              <button id="header-camera-btn" class="btn btn-secondary header-btn highlight-btn" type="button" title="فتح الكاميرا لتصوير رقعة الشطرنج فوراً"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v13H3zM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0"/></svg><span class="tool-label">الكاميرا</span></button>
+              <button id="open-screenshot-btn" class="btn btn-secondary header-btn highlight-btn" type="button" title="لصق أو رفع سكرين شوت رقعة الشطرنج"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14H4zM4 15l5-5 5 5 3-3 3 3M16 8h.01"/></svg><span class="tool-label">لصق صورة</span></button>
+              <button id="open-pgn-btn" class="btn btn-secondary header-btn" type="button" title="إدخال أو تعديل PGN"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h10l4 4v14H5zM14 3v5h5M8 12h8M8 16h6"/></svg><span class="tool-label">إدخال PGN</span></button>
+              <label id="pgn-upload-tool" role="button" tabindex="0" class="btn btn-secondary header-btn upload-label" for="pgn-file" title="رفع ملف PGN"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16v5h16v-5M12 16V3m-5 5 5-5 5 5"/></svg><span class="tool-label">رفع PGN</span></label>
+            </div>
+          </section>
+          <section class="tool-group tool-group-board" aria-labelledby="tool-group-board">
+            <h2 id="tool-group-board" class="tool-group-title">أدوات الرقعة</h2>
+            <div class="tool-group-grid">
+              <button id="header-editor-btn" class="btn btn-secondary header-btn" type="button" title="وضع القطع يدوياً وتعديل الرقعة"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 17 12-12 4 4L7 21H3zM13 7l4 4M16 4l2-2 4 4-2 2"/></svg><span class="tool-label">وضع القطع</span></button>
+              <button id="header-clear-btn" class="btn btn-secondary header-btn" type="button" title="إفراغ الرقعة بالكامل لتشكيل وضعية جديدة"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg><span class="tool-label">إفراغ الرقعة</span></button>
+            </div>
+          </section>
+          <section class="tool-group tool-group-saved" aria-labelledby="tool-group-saved">
+            <h2 id="tool-group-saved" class="tool-group-title">مبارياتي</h2>
+            <div class="tool-group-grid">
+              <button id="recording-history-btn" class="btn btn-secondary header-btn" type="button"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v15H4zM8 2v6M16 2v6M4 10h16M8 14h2M14 14h2"/></svg><span class="tool-label">سجل المباريات</span></button>
+            </div>
+          </section>
+          <input id="pgn-file" type="file" accept=".pgn,text/plain" hidden />
         </nav>
       </aside>
 
