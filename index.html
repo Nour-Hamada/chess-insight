@@ -20,9 +20,9 @@
       </button>
 
       <button id="tools-toggle" class="btn btn-secondary tools-toggle" type="button" aria-expanded="false" aria-controls="action-sidebar">☰ الأدوات</button>
-        <div class="engine-badge">
+        <div id="engine-badge" class="engine-badge" data-state="ready">
           <span class="live-dot"></span>
-          <span>STOCKFISH 19</span>
+          <span id="engine-badge-text">STOCKFISH 19</span>
         </div>
     </header>
     <button id="tools-backdrop" class="tools-backdrop" type="button" aria-label="إغلاق شريط الأدوات" tabindex="-1"></button>
@@ -57,7 +57,7 @@
           <section class="tool-group tool-group-board" aria-labelledby="tool-group-board">
             <h2 id="tool-group-board" class="tool-group-title">أدوات الرقعة</h2>
             <div class="tool-group-grid">
-              <button id="header-editor-btn" class="btn btn-secondary header-btn" type="button" title="وضع القطع يدوياً وتعديل الرقعة"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 17 12-12 4 4L7 21H3zM13 7l4 4M16 4l2-2 4 4-2 2"/></svg><span class="tool-label">وضع القطع</span></button>
+              <button id="header-editor-btn" class="btn btn-secondary header-btn" type="button" title="وضع القطع يدوياً وتعديل الرقعة"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 17 12-12 4 4L7 21H3zM13 7l4 4M16 4l2-2 4 4-2 2"/></svg><span class="tool-label">تعديل الرقعة</span></button>
               <button id="header-clear-btn" class="btn btn-secondary header-btn" type="button" title="إفراغ الرقعة بالكامل لتشكيل وضعية جديدة"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg><span class="tool-label">إفراغ الرقعة</span></button>
             </div>
           </section>
@@ -94,15 +94,15 @@
             </div>
           </div>
           <div class="board-wrapper">
-            <div id="board" class="chessboard" role="img" aria-label="رقعة الشطرنج"></div>
+            <div id="board" class="chessboard" role="group" aria-label="رقعة الشطرنج"></div>
           </div>
         </div>
 
         <!-- Editor Palette Bar -->
         <div id="editor-bar" class="editor-bar" hidden>
           <div class="editor-header-line">
-            <span class="editor-title">🧩 وضع الأحجار وتعديل الرقعة</span>
-            <span class="editor-subtext">اختر قطعة ثم انقر على المربع، أو اسحبها مباشرة. زر الفأرة الأيمن يحذف القطعة.</span>
+            <span class="editor-title">🧩 تعديل الرقعة ووضع القطع</span>
+            <span class="editor-subtext">اختر قطعة ثم انقر على المربع، أو اسحبها. الزر الأيمن يحذف القطعة.</span>
           </div>
           <div class="editor-pieces-container">
             <div class="editor-palette-group">
@@ -113,19 +113,31 @@
               <span class="palette-label">الأبيض:</span>
               <div id="editor-white-pieces" class="editor-palette-row"></div>
             </div>
-            <button type="button" id="editor-trash-tool" class="palette-btn tool-trash" title="أداة الحذف (انقر على مربع لحذف القطعة منه)">
-              <span>🗑️</span>
+            <button type="button" id="editor-trash-tool" class="palette-btn tool-trash" title="ممحاة (انقر على مربع لحذف القطعة منه)">
+              <span>✕ ممحاة</span>
             </button>
           </div>
-          <div class="editor-toolbar-actions">
+          <div class="editor-options-row">
             <div class="editor-turn-group">
               <span class="turn-label-sm">دور اللعب:</span>
               <button type="button" id="editor-turn-white" class="editor-turn-btn active" title="دور الأبيض للعب">⚪ الأبيض</button>
               <button type="button" id="editor-turn-black" class="editor-turn-btn" title="دور الأسود للعب">⚫ الأسود</button>
             </div>
+            <div class="editor-castling-group" aria-label="حقوق التبييت">
+              <span class="turn-label-sm">التبييت:</span>
+              <label class="castling-check"><input type="checkbox" id="castle-wk" checked /> <span dir="ltr">أبيض O-O</span></label>
+              <label class="castling-check"><input type="checkbox" id="castle-wq" checked /> <span dir="ltr">أبيض O-O-O</span></label>
+              <label class="castling-check"><input type="checkbox" id="castle-bk" checked /> <span dir="ltr">أسود O-O</span></label>
+              <label class="castling-check"><input type="checkbox" id="castle-bq" checked /> <span dir="ltr">أسود O-O-O</span></label>
+            </div>
+          </div>
+          <p id="editor-error" class="manual-error editor-error" role="alert"></p>
+          <div class="editor-toolbar-actions">
             <div class="editor-action-buttons">
               <button type="button" id="editor-clear-btn" class="btn btn-secondary btn-sm" title="إفراغ الرقعة بالكامل">🗑️ إفراغ الرقعة</button>
               <button type="button" id="editor-initial-btn" class="btn btn-secondary btn-sm" title="الوضعية الابتدائية">🔄 وضع البداية</button>
+            </div>
+            <div class="editor-action-buttons">
               <button type="button" id="editor-done-btn" class="btn btn-primary btn-sm" title="اعتماد الوضعية وبدء التحليل">🚀 بدء التحليل</button>
               <button type="button" id="editor-cancel-btn" class="btn btn-ghost btn-sm" title="إغلاق التعديل">✕ إلغاء</button>
             </div>
@@ -146,14 +158,12 @@
         <div class="board-toolbar">
           <div class="board-nav-buttons">
             <button id="first-btn" class="icon-nav-btn" aria-label="أول نقلة" title="البداية (Home)">⏮</button>
-            <button id="prev-btn" class="icon-nav-btn" aria-label="النقلة السابقة" title="السابق (سهم يمين)">◀</button>
+            <button id="prev-btn" class="icon-nav-btn" aria-label="النقلة السابقة" title="السابق (سهم يسار)">◀</button>
             <span id="move-counter" class="move-counter">0 / 0</span>
-            <button id="next-btn" class="icon-nav-btn" aria-label="النقلة التالية" title="التالي (سهم يسار)">▶</button>
+            <button id="next-btn" class="icon-nav-btn" aria-label="النقلة التالية" title="التالي (سهم يمين)">▶</button>
             <button id="last-btn" class="icon-nav-btn" aria-label="آخر نقلة" title="النهاية (End)">⏭</button>
           </div>
           <button id="flip-btn" class="icon-nav-btn flip-btn" type="button" title="قلب الرقعة" aria-label="قلب الرقعة">⟳</button>
-          <button id="board-clear-btn" class="icon-nav-btn" type="button" title="إفراغ الرقعة لتشكيل وضعية جديدة" aria-label="إفراغ الرقعة">🗑️</button>
-          <button id="board-editor-btn" class="icon-nav-btn" type="button" title="وضع الأحجار وتعديل الرقعة" aria-label="تعديل الرقعة">🧩</button>
           <button id="sound-toggle" class="icon-nav-btn sound-toggle" type="button" aria-label="إيقاف أصوات اللعبة" aria-pressed="true" title="إيقاف أصوات اللعبة">🔊</button>
           <button id="hint-btn" class="btn btn-hint" type="button" title="احسب أو أظهر أفضل نقلة لهذه الوضعية">
             <span class="hint-icon">💡</span> أفضل نقلة
@@ -207,9 +217,7 @@
           </div>
           <div class="manual-actions">
             <button id="manual-new" class="btn btn-secondary" type="button">بداية جديدة</button>
-            <button id="manual-clear-btn" class="btn btn-secondary" type="button" title="إفراغ جميع المربعات">🗑️ إفراغ الرقعة</button>
-            <button id="manual-editor-btn" class="btn btn-secondary" type="button" title="وضع الأحجار وتعديل الرقعة">🧩 تعديل الرقعة</button>
-            <button id="manual-exit" class="btn btn-secondary" type="button">العودة للمباراة</button>
+            <button id="manual-exit" class="btn btn-secondary" type="button" hidden>العودة للمباراة</button>
           </div>
           <p class="manual-instructions">انقر على قطعة ثم مربع الوصول، أو اسحبها. يمكنك أيضًا كتابة النقلة أدناه.</p>
           <form id="manual-move-form" class="manual-move-form">
@@ -469,9 +477,20 @@
 
             <!-- Right: Detected Board -->
             <div class="screenshot-board-col">
-              <span class="col-title">الرقعة المستخرجة</span>
+              <span class="col-title">الرقعة المستخرجة (انقر لتعديل أي مربع)</span>
               <div class="mini-board-wrap">
                 <div id="screenshot-mini-board" class="screenshot-mini-board" aria-label="الرقعة المستخرجة"></div>
+              </div>
+
+              <!-- Quick Brush Bar & Transform Tools -->
+              <div class="editor-piece-bar" id="screenshot-brush-bar" aria-label="أدوات تعديل الرقعة المصغّرة">
+                <div id="screenshot-brush-white" class="editor-pieces-row"></div>
+                <div id="screenshot-brush-black" class="editor-pieces-row"></div>
+              </div>
+              <div class="board-transform-toolbar">
+                <button id="btn-rotate-180" class="btn-subtle-tool" type="button" title="تدوير الرقعة 180 درجة (للتصوير من جهة الأسود)">↻ تدوير 180°</button>
+                <button id="btn-swap-colors" class="btn-subtle-tool" type="button" title="تبديل ألوان القطع">⇄ عكس الألوان</button>
+                <button id="btn-open-in-editor" class="btn-subtle-tool" type="button" title="نقل القطع إلى محرر الرقعة الكامل">🧩 فتح في المحرر</button>
               </div>
 
               <!-- Turn Selector -->
@@ -499,7 +518,7 @@
       </div>
 
       <div class="pgn-modal-footer screenshot-modal-footer">
-        <button id="screenshot-reset-btn" class="btn btn-ghost" type="button">صورة أخرى ↺</button>
+        <button id="screenshot-reset-btn" class="btn btn-ghost" type="button" hidden>صورة أخرى ↺</button>
         <div class="modal-main-actions">
           <button id="screenshot-evaluate-btn" class="btn btn-primary btn-evaluate-action" type="button" disabled>
             🚀 تقييم الوضعية فوراً بمحرك Stockfish 19

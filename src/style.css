@@ -2434,3 +2434,314 @@ button.header-brand:focus-visible { outline: 2px solid #a3cf73; outline-offset: 
   .sidebar-actions .header-btn { min-height: 102px; font-size: 13px; }
   .tool-group-saved .header-btn { min-height: 60px; }
 }
+
+/* =========================================================
+   UX, CONTRAST, LAYOUT & ACCESSIBILITY POLISH (v2.2)
+   ========================================================= */
+
+/* 1. Modal & Dialog high-contrast text (never inherit browser black on dark modal) */
+.pgn-dialog,
+.screenshot-dialog,
+.recording-dialog,
+.promotion-dialog {
+  color: var(--text-main);
+}
+.modal-title-wrap h3,
+#screenshot-modal-title,
+.recording-dialog h3 {
+  color: #f4f6f4;
+}
+
+/* 2. Engine status badge health indicator */
+.engine-badge[data-state="busy"] .live-dot {
+  background: var(--warning);
+  box-shadow: 0 0 0 3px rgba(242, 200, 76, 0.3);
+}
+.engine-badge[data-state="error"] {
+  border-color: rgba(235, 103, 107, 0.5);
+  color: #ffb3b6;
+}
+.engine-badge[data-state="error"] .live-dot {
+  background: var(--danger);
+  box-shadow: 0 0 0 3px rgba(235, 103, 107, 0.35);
+}
+
+/* 3. High-contrast piece palettes (Board Editor & Screenshot Mini-Board) */
+.palette-btn:not(.tool-trash) {
+  background: #d7dcd5;
+  border-color: rgba(255, 255, 255, 0.25);
+}
+.palette-btn:not(.tool-trash):hover {
+  background: #e9eee7;
+  border-color: #81b64c;
+}
+.palette-btn:not(.tool-trash).active {
+  background: #c8e5ab;
+  border-color: #5ea32f;
+  box-shadow: 0 0 0 2px rgba(129, 182, 76, 0.55);
+}
+.palette-btn.tool-trash {
+  width: auto;
+  padding: 0 12px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #ffb0ab;
+  white-space: nowrap;
+}
+.editor-options-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+.editor-castling-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.castling-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: #d6dbd4;
+  cursor: pointer;
+  user-select: none;
+}
+.castling-check input {
+  accent-color: #81b64c;
+  width: 14px;
+  height: 14px;
+  cursor: pointer;
+}
+.editor-error:empty {
+  display: none;
+}
+
+/* Screenshot mini-board interactive editing & brush bar */
+.screenshot-mini-board .mini-sq {
+  cursor: pointer;
+}
+.screenshot-mini-board .mini-sq:hover {
+  filter: brightness(1.08);
+  box-shadow: inset 0 0 0 2px rgba(129, 182, 76, 0.75);
+}
+#screenshot-brush-bar .tool-piece {
+  width: 30px;
+  height: 30px;
+  padding: 2px;
+}
+#screenshot-brush-bar .tool-piece:not(.tool-erase) {
+  background: #d7dcd5;
+  border-color: rgba(255, 255, 255, 0.22);
+}
+#screenshot-brush-bar .tool-piece:not(.tool-erase):hover {
+  background: #edf2eb;
+}
+#screenshot-brush-bar .tool-piece:not(.tool-erase).active {
+  background: #c8e5ab;
+  border-color: #5ea32f;
+}
+#screenshot-brush-bar .tool-piece svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+.dropzone-badges .badge {
+  background: transparent;
+  border: 1px dashed rgba(255, 255, 255, 0.14);
+  color: var(--text-muted);
+  cursor: default;
+  pointer-events: none;
+}
+
+/* 4. Board coordinates & badges: clean separation with zero overlap or clipping */
+.piece-svg-wrap {
+  width: 86%;
+  height: 86%;
+}
+.rank-label,
+.file-label {
+  font-size: clamp(9px, 1vw, 12px);
+  line-height: 1;
+  font-weight: 800;
+  color: #6b726c;
+}
+.dark .rank-label,
+.dark .file-label {
+  color: #eef1ed;
+}
+.square-badge {
+  top: 2px;
+  right: 2px;
+  width: clamp(18px, 28%, 24px);
+  height: clamp(18px, 28%, 24px);
+}
+
+/* Wider eval bar so 1-0 and +12.4 never clip against edges */
+.eval-bar-wrapper {
+  width: 30px;
+  min-width: 30px;
+}
+.eval-bar-score {
+  font-size: 9.5px;
+  padding: 2px;
+}
+
+/* 5. Consistent RTL column alignment in Move List (matching Report table) */
+.moves-header-bar,
+.move-row {
+  direction: rtl;
+}
+
+/* 6. History card corner tools (Edit + Delete) */
+.history-card-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  align-self: start;
+}
+.history-delete:hover:not(:disabled) {
+  color: #ff9c9f;
+  border-color: rgba(235, 103, 107, 0.45);
+  background: rgba(235, 103, 107, 0.14);
+}
+
+/* 7. Viewport fit: prevent clipping of left sidebar tools & right Analyze CTA */
+.tool-motion {
+  height: 44px;
+  margin-bottom: 4px;
+}
+.sidebar-actions {
+  gap: 10px;
+}
+.tool-group + .tool-group {
+  padding-top: 9px;
+}
+.tool-group-title {
+  margin: 0 0 6px;
+  font-size: 12px;
+}
+.sidebar-actions .header-btn {
+  aspect-ratio: auto;
+  min-height: 68px;
+  padding: 8px 6px;
+  gap: 6px;
+  font-size: 12.5px;
+}
+.sidebar-actions .tool-icon {
+  width: 24px;
+  height: 24px;
+}
+.tool-group-saved .header-btn {
+  min-height: 46px;
+}
+
+@media (min-width: 1181px) {
+  .app-header {
+    min-height: 56px;
+    height: 56px;
+    margin-bottom: 12px;
+    padding-bottom: 8px;
+  }
+  .sidebar-column {
+    max-height: calc(100dvh - 96px);
+    min-height: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .review-title {
+    min-height: 42px;
+    margin-bottom: 10px;
+    font-size: 17px;
+    flex: none;
+  }
+  .manual-panel,
+  .recording-panel {
+    overflow-y: auto;
+    flex: 0 1 auto;
+  }
+  .accuracy-summary {
+    margin-bottom: 6px;
+    flex: none;
+  }
+  .acc-box {
+    padding: 7px 10px;
+  }
+  .acc-num {
+    font-size: 24px;
+  }
+  .chart-section {
+    padding: 4px 0 6px;
+    margin-bottom: 6px;
+    flex: none;
+  }
+  .chart-wrap {
+    height: 58px;
+  }
+  .sidebar-tabs {
+    margin-bottom: 6px;
+    padding-bottom: 5px;
+    flex: none;
+  }
+  .tab-btn {
+    min-height: 36px;
+    padding: 6px 8px;
+  }
+  .tab-content-container {
+    flex: 1 1 auto;
+    min-height: 110px;
+    max-height: none;
+    overflow-y: auto;
+  }
+  .sidebar-footer {
+    flex: none;
+    margin-top: 6px;
+    padding-top: 6px;
+  }
+  .analyze-btn {
+    min-height: 40px;
+  }
+}
+
+/* 8. Mobile drawer & 40px+ touch targets */
+@media (max-width: 700px) {
+  .tool-motion {
+    display: none;
+  }
+  .sidebar-actions .header-btn {
+    min-height: 62px;
+    font-size: 12.5px;
+  }
+  .tool-group-saved .header-btn {
+    min-height: 46px;
+  }
+}
+
+@media (max-width: 520px) {
+  .board-toolbar {
+    gap: 6px;
+    padding: 6px;
+  }
+  .board-nav-buttons {
+    gap: 4px;
+  }
+  .icon-nav-btn {
+    width: 40px;
+    min-width: 40px;
+    height: 40px;
+    min-height: 40px;
+    font-size: 16px;
+  }
+  .sound-toggle {
+    flex: 0 0 40px;
+  }
+  .btn-hint {
+    min-height: 40px;
+    padding: 6px 12px;
+  }
+}

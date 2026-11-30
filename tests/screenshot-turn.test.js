@@ -46,3 +46,32 @@ test('choosing the other side re-enables the correct turn and reset forgets the 
   assert.equal($('turn-white-btn').classList.contains('active'), false);
   assert.equal($('screenshot-evaluate-btn').disabled, true);
 });
+
+test('mini-board brush editing, 180-degree rotation, and open-in-editor work interactively', async () => {
+  const { window, document } = parseHTML(fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8'));
+  Object.assign(globalThis, { window, document });
+  const editorFens = [];
+  const { initScreenshotFeature } = await import('../src/screenshot.js?edit=' + Math.random());
+  initScreenshotFeature({
+    onApplyFen: () => {},
+    onStatus: () => {},
+    onOpenInEditor: fen => editorFens.push(fen),
+  });
+  const $ = id => document.getElementById(id);
+
+  // Rotate 180 rotates rows & files (RNBQKBNR -> RNBKQBNR)
+  $('btn-rotate-180').click();
+  assert.equal($('screenshot-fen-input').value.startsWith('RNBKQBNR/'), true);
+
+  // Brush tool places a piece on an empty square (e4 -> row 4, col 4)
+  const wQueenBtn = document.querySelector('#screenshot-brush-white .tool-piece[data-type="q"]');
+  wQueenBtn.click();
+  const sq = document.querySelector('#screenshot-mini-board .mini-sq[data-row="4"][data-col="4"]');
+  sq.click();
+  assert.match($('screenshot-fen-input').value, /4Q3/);
+
+  // Open in editor transfers current FEN
+  $('btn-open-in-editor').click();
+  assert.equal(editorFens.length, 1);
+  assert.match(editorFens[0], /4Q3/);
+});

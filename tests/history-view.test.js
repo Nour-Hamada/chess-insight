@@ -82,3 +82,23 @@ test('history open and PGN actions are separate and names are rendered safely', 
   assert.equal(card.querySelectorAll('img,script').length, 0);
   assert.equal(card.querySelector('.history-game-title').textContent, session.title);
 });
+
+test('history delete removes the saved game and clears active selection', () => {
+  const { document, session } = fixture();
+  const values = new Map();
+  const history = new RecordingHistory({ getItem: k => values.get(k), setItem: (k, v) => values.set(k, v) });
+  history.save(session);
+  assert.equal(history.list().length, 1);
+  assert.equal(history.activeId, session.id);
+
+  let deletedId = null;
+  const card = createHistoryCard(document, {
+    session,
+    onRename() {},
+    onDelete: id => { deletedId = id; history.delete(id); },
+  });
+  card.querySelector('.history-delete').click();
+  assert.equal(deletedId, session.id);
+  assert.equal(history.list().length, 0);
+  assert.equal(history.activeId, null);
+});

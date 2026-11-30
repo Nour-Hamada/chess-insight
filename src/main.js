@@ -62,8 +62,10 @@ let selectedSquare = null;
 let editorMode = false;
 let editorPieces = {};
 let editorTurn = 'w';
+let editorReturnState = null;
 let selectedPaletteTool = null;
 let editorSelectedBoardSquare = null;
+let hasUserGame = false;
 let pendingPromotion = null;
 let manualEvaluation = null;
 let manualEvalVersion = 0;
@@ -73,6 +75,7 @@ let manualShowBest = false;
 let manualDragTime = 0;
 let previousTab = 'review';
 const manualEvalCache = new Map();
+const manualFenEvalCache = new Map();
 let currentHint = null; // { fen, uci, from, to, san, cpText }
 let lastRenderedPosition = 0;
 let soundEnabled = true;
@@ -86,6 +89,24 @@ const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 const fullMoveCount = plies => Math.ceil(plies / 2);
 const formatNum = n => Number.isFinite(n) ? n.toFixed(1) : '—';
 const pause = ms => new Promise(res => setTimeout(res, ms));
+const escapeHtml = s => String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+const ltr = s => `<bdi dir="ltr">${escapeHtml(s)}</bdi>`;
+
+function formatArabicCount(n, singular, dual, plural3to10, singularAcc) {
+  if (n === 1) return singular;
+  if (n === 2) return dual;
+  if (n >= 3 && n <= 10) return `${n} ${plural3to10}`;
+  return `${n} ${singularAcc}`;
+}
+const formatMovesCount = n => formatArabicCount(n, 'نقلة واحدة', 'نقلتان', 'نقلات', 'نقلة');
+const formatPiecesCount = n => formatArabicCount(n, 'قطعة واحدة', 'قطعتان', 'قطع', 'قطعة');
+
+function setEngineState(state, label = 'STOCKFISH 19') {
+  const badge = byId('engine-badge');
+  const text = byId('engine-badge-text');
+  if (badge) badge.dataset.state = state;
+  if (text) text.textContent = label;
+}
 
 function status(text, type = 'info') {
   const el = byId('status');
@@ -143,11 +164,12 @@ function resetResults() {
   renderStats();
 }
 
-function loadGame(pgn) {
+function loadGame(pgn, { userLoaded = true } = {}) {
   if (manualMode) leaveManualMode();
   if (analysisRunning) cancelAnalysis();
   recordingMode = false; reviewingRecording = false;
   game = computeGames(pgn);
+  if (userLoaded) hasUserGame = true;
   currentPgn = pgn.trim();
   runId++;
   position = 0;
@@ -163,7 +185,9 @@ function loadGame(pgn) {
   byId('report-black-name').textContent = blackName;
   byId('white-elo').textContent = game.headers.WhiteElo ? `ELO ${game.headers.WhiteElo}` : 'WHITE';
   byId('black-elo').textContent = game.headers.BlackElo ? `ELO ${game.headers.BlackElo}` : 'BLACK';
-  byId('input-hint').textContent = `تم تحميل المباراة بنجاح · عدد النقلات: ${fullMoveCount(game.moves.length)}.`;
+  byId('input-hint').textContent = userLoaded
+    ? `تم تحميل المباراة بنجاح · عدد النقلات: ${fullMoveCount(game.moves.length)}.`
+    : 'يمكنك نسخ مباراة من Chess.com أو Lichess ولصقها هنا.';
   status('المباراة جاهزة. اضغط «ابدأ التحليل» لتشغيل Stockfish.', 'success');
   setManualControls();
   renderAll();
@@ -334,7 +358,27 @@ function fenToPieces(fen) {
   return pieces;
 }
 
-function piecesToFen(pieces, turn = 'w') {
+function getEditorCastlingString(pieces) {
+  let castling = '';
+  const has = (sq, color, type) => pieces[sq]?.color === color && pieces[sq]?.type === type;
+  if (byId('castle-wk')?.checked && has('e1', 'w', 'k') && has('h1', 'w', 'r')) castling += 'K';
+  if (byId('castle-wq')?.checked && has('e1', 'w', 'k') && has('a1', 'w', 'r')) castling += 'Q';
+  if (byId('castle-bk')?.checked && has('e8', 'b', 'k') && has('h8', 'b', 'r')) castling += 'k';
+  if (byId('castle-bq')?.checked && has('e8', 'b', 'k') && has('a8', 'b', 'r')) castling += 'q';
+  return castling || '-';
+}
+
+function syncCastlingCheckboxesFromFen(fen, pieces) {
+  const castling = (fen || '').split(' ')[2] || '-';
+  const has = (sq, color, type) => pieces[sq]?.color === color && pieces[sq]?.type === type;
+  const set = (id, checked) => { const el = byId(id); if (el) el.checked = checked; };
+  set('castle-wk', castling.includes('K') && has('e1', 'w', 'k') && has('h1', 'w', 'r'));
+  set('castle-wq', castling.includes('Q') && has('e1', 'w', 'k') && has('a1', 'w', 'r'));
+  set('castle-bk', castling.includes('k') && has('e8', 'b', 'k') && has('h8', 'b', 'r'));
+  set('castle-bq', castling.includes('q') && has('e8', 'b', 'k') && has('a8', 'b', 'r'));
+}
+
+function piecesToFen(pieces, turn = 'w', castling = null) {
   const rows = [];
   for (let r = 8; r >= 1; r--) {
     let row = '';
@@ -351,7 +395,50 @@ function piecesToFen(pieces, turn = 'w') {
     if (empty > 0) row += empty;
     rows.push(row);
   }
-  return `${rows.join('/')} ${turn} - - 0 1`;
+  const cStr = castling ?? getEditorCastlingString(pieces);
+  return `${rows.join('/')} ${turn} ${cStr} - 0 1`;
+}
+
+function validateFenPosition(fen) {
+  const parts = (fen || '').trim().split(/\s+/);
+  const placement = parts[0] || '';
+  const turn = parts[1] === 'b' ? 'b' : 'w';
+  const castling = parts[2] || '-';
+  const rows = placement.split('/');
+  if (rows.length !== 8) return { ok: false, reason: 'صيغة الرقعة غير مكتملة.' };
+
+  let wKings = 0, bKings = 0;
+  let wKingPos = null, bKingPos = null;
+  for (let r = 0; r < 8; r++) {
+    let c = 0;
+    for (const ch of rows[r]) {
+      if (/^[1-8]$/.test(ch)) { c += Number(ch); continue; }
+      if (ch === 'K') { wKings++; wKingPos = [r, c]; }
+      if (ch === 'k') { bKings++; bKingPos = [r, c]; }
+      if ((ch === 'P' || ch === 'p') && (r === 0 || r === 7)) {
+        return { ok: false, reason: 'لا يمكن وضع بيدق على الصف الأول أو الثامن.' };
+      }
+      c++;
+    }
+  }
+  if (wKings !== 1) return { ok: false, reason: wKings === 0 ? 'يجب وضع ملك أبيض واحد على الرقعة قبل بدء التحليل.' : 'لا يمكن وضع أكثر من ملك أبيض واحد.' };
+  if (bKings !== 1) return { ok: false, reason: bKings === 0 ? 'يجب وضع ملك أسود واحد على الرقعة قبل بدء التحليل.' : 'لا يمكن وضع أكثر من ملك أسود واحد.' };
+  if (Math.abs(wKingPos[0] - bKingPos[0]) <= 1 && Math.abs(wKingPos[1] - bKingPos[1]) <= 1) {
+    return { ok: false, reason: 'الوضعية غير قانونية: لا يمكن أن يكون الملكان متجاورين.' };
+  }
+
+  try {
+    const normalized = `${placement} ${turn} ${castling} - 0 1`;
+    const board = new Chess(normalized);
+    const opposite = new Chess(`${placement} ${turn === 'w' ? 'b' : 'w'} - - 0 1`);
+    if (opposite.isCheck()) {
+      const oppName = turn === 'w' ? 'الأسود' : 'الأبيض';
+      return { ok: false, reason: `الوضعية غير قانونية: ملك ${oppName} مهدد بالكش بينما الدور ليس له. غيّر «دور اللعب» أو حرّك القطع.` };
+    }
+    return { ok: true, fen: board.fen() };
+  } catch {
+    return { ok: false, reason: 'الوضعية غير قانونية للتحليل. تأكد من أماكن الملكين والقطع.' };
+  }
 }
 
 function initEditorPalette() {
@@ -427,6 +514,8 @@ function initEditorPalette() {
   byId('editor-clear-btn')?.addEventListener('click', () => {
     editorPieces = {};
     editorSelectedBoardSquare = null;
+    syncCastlingCheckboxesFromFen('8/8/8/8/8/8/8/8 w - - 0 1', editorPieces);
+    const errEl = byId('editor-error'); if (errEl) errEl.textContent = '';
     renderBoard();
     status('تم إفراغ الرقعة بالكامل. اختر القطع من الشريط وضعها على المربعات.', 'info');
   });
@@ -435,6 +524,8 @@ function initEditorPalette() {
     editorPieces = fenToPieces(START_FEN);
     editorTurn = 'w';
     editorSelectedBoardSquare = null;
+    syncCastlingCheckboxesFromFen(START_FEN, editorPieces);
+    const errEl = byId('editor-error'); if (errEl) errEl.textContent = '';
     updateEditorPaletteUI();
     renderBoard();
     status('تمت استعادة الوضعية الابتدائية.', 'info');
@@ -461,7 +552,11 @@ function updateEditorPaletteUI() {
   byId('editor-turn-black')?.classList.toggle('active', editorTurn === 'b');
 }
 
-function openBoardEditor(clear = false) {
+function openBoardEditor(clear = false, customFen = null) {
+  const wasManual = manualMode && !recordingMode;
+  const currentFen = customFen
+    || (wasManual && manualSession ? manualSession.fen : (game ? game.fens[position] : START_FEN));
+  editorReturnState = { manualMode: wasManual, position, flipped };
   if (recordingMode || reviewingRecording) leaveManualMode();
   if (analysisRunning) cancelAnalysis();
   editorMode = true;
@@ -469,44 +564,58 @@ function openBoardEditor(clear = false) {
   if (clear) {
     editorPieces = {};
     editorTurn = 'w';
+    syncCastlingCheckboxesFromFen('8/8/8/8/8/8/8/8 w - - 0 1', editorPieces);
   } else {
-    const currentFen = manualMode && manualSession ? manualSession.fen : (game ? game.fens[position] : START_FEN);
     editorPieces = fenToPieces(currentFen);
-    editorTurn = currentFen.split(' ')[1] || 'w';
+    editorTurn = currentFen.split(' ')[1] === 'b' ? 'b' : 'w';
+    syncCastlingCheckboxesFromFen(currentFen, editorPieces);
   }
   selectedPaletteTool = null;
   editorSelectedBoardSquare = null;
+  const errEl = byId('editor-error');
+  if (errEl) errEl.textContent = '';
   byId('editor-bar').hidden = false;
   updateEditorPaletteUI();
   renderBoard();
-  status(clear ? 'تم إفراغ الرقعة بالكامل. انقر على أي قطعة وضعها على المربعات، ثم اضغط «بدء التحليل».' : 'وضع تعديل الرقعة مفعل. انقر لوضع القطع أو حذفها بالزر الأيمن.', 'info');
+  status(clear ? 'تم إفراغ الرقعة بالكامل. ضع الملكين والقطع على المربعات، ثم اضغط «بدء التحليل».' : 'وضع تعديل الرقعة مفعل. انقر لوضع القطع أو حذفها بالزر الأيمن.', 'info');
 }
 
 function closeBoardEditor() {
   editorMode = false;
   byId('editor-bar').hidden = true;
-  if (manualSession) {
-    manualMode = true;
-  }
+  const errEl = byId('editor-error');
+  if (errEl) errEl.textContent = '';
+  const prev = editorReturnState;
+  editorReturnState = null;
+  manualMode = Boolean(prev?.manualMode && manualSession);
   setManualControls();
-  renderBoard();
+  renderAll();
+  status('تم إلغاء تعديل الرقعة.', 'info');
 }
 
 function applyBoardEditor() {
-  let fen = piecesToFen(editorPieces, editorTurn);
-  const placement = fen.split(' ')[0];
-  if (!placement.includes('K') || !placement.includes('k')) {
-    fen = ensureKingsInFen(fen);
-    editorPieces = fenToPieces(fen);
+  const fen = piecesToFen(editorPieces, editorTurn);
+  const validation = validateFenPosition(fen);
+  const errEl = byId('editor-error');
+  if (!validation.ok) {
+    if (errEl) errEl.textContent = validation.reason;
+    status(validation.reason, 'error');
+    return;
   }
+  if (errEl) errEl.textContent = '';
   editorMode = false;
+  editorReturnState = null;
   byId('editor-bar').hidden = true;
-  enterManualModeWithFen(fen);
+  enterManualModeWithFen(validation.fen);
 }
 
 // Real-board recording uses the same legal board input, with a separate saved game.
 function saveRecording(analysis) {
   if (!recordingSession) return;
+  if (!recordingSession.moves.length && !recordingHistory.get(recordingSession.id)) {
+    byId('recording-save-state').textContent = 'تُحفظ المباراة تلقائيًا بمجرد تسجيل أول نقلة.';
+    return;
+  }
   try {
     recordingHistory.save(recordingSession, analysis);
     recordingSaveError = '';
@@ -678,6 +787,20 @@ function renderRecordingHistory() {
         else enterRecordingMode();
       },
       onDownload: () => downloadRecording(recordingHistory.open(session.id)),
+      onDelete: id => {
+        if (analysisRunning || hintRunning) return;
+        try {
+          recordingHistory.delete(id);
+          if (recordingSession?.id === id) {
+            recordingSession = null;
+            if (recordingMode || reviewingRecording) leaveManualMode();
+          }
+          renderRecordingHistory();
+          status('تم حذف المباراة من السجل.', 'info');
+        } catch {
+          byId('recording-history-error').textContent = 'تعذر حذف المباراة من السجل.';
+        }
+      },
     }));
   }
   if (!root.children.length) {
@@ -685,14 +808,16 @@ function renderRecordingHistory() {
     empty.className = 'history-empty'; empty.textContent = 'لا توجد مباريات بعد. سجّل مباراتك الأولى لتظهر هنا.';
     root.appendChild(empty);
   }
-  byId('recording-history-count').textContent = `${root.querySelectorAll('.recording-history-card').length} مباراة`;
+  const count = root.querySelectorAll('.recording-history-card').length;
+  byId('recording-history-count').textContent = formatArabicCount(count, 'مباراة واحدة', 'مباراتان', 'مباريات', 'مباراة');
   byId('recording-history-new').disabled = analysisRunning || hintRunning;
 }
 
 function enterManualModeWithFen(fen) {
   if (recordingMode || reviewingRecording) leaveManualMode();
   if (analysisRunning) cancelAnalysis();
-  const safeFen = ensureKingsInFen(fen);
+  const validation = validateFenPosition(fen);
+  const safeFen = validation.ok ? validation.fen : ensureKingsInFen(fen);
   manualSession = new ManualSession(safeFen);
   manualMode = true;
   flipped = safeFen.split(' ')[1] === 'b';
@@ -749,14 +874,16 @@ function setManualControls() {
   byId('recording-toggle').setAttribute('aria-pressed', String(recordingMode || reviewingRecording));
   byId('recording-toggle').querySelector('.tool-label').textContent = recordingMode ? 'الخروج من التسجيل' : 'تسجيل مباراة';
   byId('manual-toggle').setAttribute('aria-pressed', String(manualMode && !recordingMode));
-  byId('manual-toggle').querySelector('.tool-label').textContent = manualMode && !recordingMode ? 'مراجعة المباراة' : 'تحليل يدوي';
+  byId('manual-toggle').querySelector('.tool-label').textContent = (manualMode && !recordingMode && hasUserGame) ? 'مراجعة المباراة' : 'تحليل يدوي';
   byId('manual-panel').hidden = !manualMode || recordingMode;
+  const exitBtn = byId('manual-exit');
+  if (exitBtn) exitBtn.hidden = !hasUserGame;
   byId('analyze-btn').hidden = manualMode || analysisRunning;
   byId('analyze-btn').disabled = manualSearchActive || hintRunning;
   byId('hint-btn').hidden = recordingMode;
   byId('hint-btn').disabled = resettingBoard || recordingMode || analysisRunning || hintRunning;
-  byId('board').setAttribute('role', manualMode ? 'group' : 'img');
-  byId('board').setAttribute('aria-label', manualMode ? 'رقعة تفاعلية، اختر قطعة ثم مربع الوصول' : 'رقعة الشطرنج');
+  byId('board').setAttribute('role', 'group');
+  byId('board').setAttribute('aria-label', editorMode ? 'رقعة تعديل القطع' : manualMode ? 'رقعة تفاعلية، اختر قطعة ثم مربع الوصول' : 'رقعة الشطرنج');
   document.querySelector('.review-title').innerHTML = `<span aria-hidden="true">★</span> ${recordingMode ? 'تسجيل مباراة واقعية' : manualMode ? 'تحليل الوضعية' : 'مراجعة المباراة'}`;
   for (const color of ['white', 'black']) {
     const key = color === 'white' ? 'White' : 'Black';
@@ -810,16 +937,18 @@ async function evaluateManualPosition() {
     if (!result) {
       await ensureEngine();
       if (!manualMode || version !== manualEvalVersion) return;
-      result = await analyzePosition(fen, depth, { positionCommand });
+      result = await analyzePosition(fen, depth, { multiPv: 2, positionCommand });
       if (result.depth >= depth) {
         if (manualEvalCache.size >= 150) manualEvalCache.delete(manualEvalCache.keys().next().value);
         manualEvalCache.set(key, result);
+        if (manualFenEvalCache.size >= 150) manualFenEvalCache.delete(manualFenEvalCache.keys().next().value);
+        manualFenEvalCache.set(`${fen}|${depth}`, result);
       }
     }
     if (!manualMode || version !== manualEvalVersion) return;
     manualEvaluation = result;
 
-    // Classify the last manual move if not yet classified
+    // Classify the last manual move accurately using before-vs-after evaluation
     if (manualSession?.lastMove) {
       const lm = manualSession.lastMove;
       if (!lm.category) {
@@ -829,12 +958,20 @@ async function evaluateManualPosition() {
           lm.accuracy = 100;
           lm.winLoss = 0;
         } else {
-          let best = lm.prevEval;
+          let best = lm.prevEval || manualFenEvalCache.get(`${lm.before}|${depth}`) || null;
           if (!best) {
-            for (const [k, v] of manualEvalCache.entries()) {
-              if (k.startsWith(lm.before)) { best = v; break; }
+            for (const [k, v] of manualFenEvalCache.entries()) {
+              if (k.startsWith(`${lm.before}|`)) { best = v; break; }
             }
           }
+          if (!best && lm.before) {
+            try {
+              const quickDepth = Math.min(depth, 12);
+              best = await analyzePosition(lm.before, quickDepth, { multiPv: 2 });
+              if (best) manualFenEvalCache.set(`${lm.before}|${quickDepth}`, best);
+            } catch {}
+          }
+          if (!manualMode || version !== manualEvalVersion) return;
           if (best) {
             const played = { cpWhite: result.cpWhite };
             const second = best.lines?.find(line => line.best !== best.best) || null;
@@ -843,16 +980,6 @@ async function evaluateManualPosition() {
             lm.accuracy = classification.accuracy;
             lm.winLoss = classification.winLoss;
             lm.cpLoss = classification.cpLoss;
-          } else if (result.best) {
-            const mover = lm.color === 'w' ? 1 : -1;
-            const afterAdvantage = result.cpWhite * mover;
-            if (afterAdvantage > 200) lm.category = 'best';
-            else if (afterAdvantage > 50) lm.category = 'good';
-            else if (afterAdvantage < -300) lm.category = 'blunder';
-            else if (afterAdvantage < -100) lm.category = 'mistake';
-            else lm.category = 'good';
-            lm.accuracy = 85;
-            lm.winLoss = 0;
           }
         }
       }
@@ -987,6 +1114,9 @@ function renderBoard() {
       const sq = document.createElement('div');
       sq.className = `square ${(entry.r + entry.c) % 2 === 0 ? 'light' : 'dark'}`;
       sq.dataset.square = entry.square;
+      sq.setAttribute('role', 'button');
+      sq.tabIndex = 0;
+      sq.setAttribute('aria-label', entry.square + (entry.piece ? ` ${entry.piece.color === 'w' ? 'أبيض' : 'أسود'}` : ' فارغ'));
       if (editorSelectedBoardSquare === entry.square) sq.classList.add('editor-selected-sq');
 
       const file = flipped ? 'hgfedcba'[i % 8] : 'abcdefgh'[i % 8];
@@ -1065,7 +1195,7 @@ function renderBoard() {
       grid.appendChild(sq);
     });
 
-    byId('move-counter').textContent = `تعديل (${Object.keys(editorPieces).length} قطع)`;
+    byId('move-counter').textContent = `تعديل (${formatPiecesCount(Object.keys(editorPieces).length)})`;
     byId('move-description').textContent = 'وضع تعديل الرقعة: انقر أو اسحب القطع. زر الفأرة الأيمن يحذف القطعة.';
     return;
   }
@@ -1216,28 +1346,33 @@ function renderBoard() {
   if (arrow) drawMoveArrow(grid, arrow.from, arrow.to);
   byId('move-counter').textContent = `${fullMoveCount(displayedPosition)} / ${fullMoveCount(displayedMoves.length)}`;
 
-  let desc = 'بداية المباراة';
+  let descHtml = 'بداية المباراة';
   if (displayedPosition > 0) {
     const m = displayedMoves[displayedPosition - 1];
-    desc = `${Number(m.before.split(' ')[5])}${m.color === 'w' ? '.' : '...'} ${m.san}`;
+    const moveLabel = `${Number(m.before.split(' ')[5])}${m.color === 'w' ? '.' : '...'} ${m.san}`;
+    descHtml = ltr(moveLabel);
     const info = manualMode ? (m.category ? { category: m.category, accuracy: m.accuracy, winLoss: m.winLoss } : null) : analyses?.moves[position - 1];
     if (info) {
       const lbl = LABELS.find(x => x[0] === info.category);
-      desc += ` · ${lbl?.[1] || ''} · دقة ${formatNum(info.accuracy)}%`;
+      descHtml += ` · ${escapeHtml(lbl?.[1] || '')} · دقة ${ltr(`${formatNum(info.accuracy)}%`)}`;
       if (info.best && info.best !== info.uci && info.bestSan) {
-        desc += ` · المحرك يفضّل ${info.bestSan} (${info.best})`;
+        descHtml += ` · المحرك يفضّل ${ltr(`${info.bestSan} (${info.best})`)}`;
       } else if (info.best && info.best !== info.uci) {
-        desc += ` · المحرك يفضّل ${info.best}`;
+        descHtml += ` · المحرك يفضّل ${ltr(info.best)}`;
       }
     }
   }
-  byId('move-description').textContent = desc;
+  byId('move-description').innerHTML = descHtml;
 
   // Update evaluation bar for current position
   let matedResult = null;
+  let isTerminalPosition = false;
   try {
     const terminalBoard = manualMode ? manualBoard : new Chess(fen);
-    if (terminalBoard?.isCheckmate()) matedResult = terminalBoard.turn() === 'w' ? '0-1' : '1-0';
+    if (terminalBoard) {
+      isTerminalPosition = terminalBoard.isGameOver();
+      if (terminalBoard.isCheckmate()) matedResult = terminalBoard.turn() === 'w' ? '0-1' : '1-0';
+    }
   } catch {}
   const curEval = manualMode ? (manualEvaluation?.cpWhite ?? null) : (analyses?.evals?.[position]?.cpWhite ?? (hint ? hint.cp : 0));
   updateEvalBar(curEval, matedResult);
@@ -1258,6 +1393,7 @@ function renderBoard() {
   byId('prev-btn').disabled = displayedPosition === 0;
   byId('next-btn').disabled = displayedPosition === displayedMoves.length;
   byId('last-btn').disabled = displayedPosition === displayedMoves.length;
+  byId('hint-btn').disabled = isTerminalPosition || resettingBoard || recordingMode || analysisRunning || hintRunning;
   if (manualMode) {
     if (!manualEvaluation && !matedResult) byId('eval-bar-score').textContent = '…';
     renderManualSummary();
@@ -1520,6 +1656,7 @@ function waitForEngine(target, command, timeoutMs = 30000) {
 
 async function ensureEngine() {
   if (readyPromise) return readyPromise;
+  setEngineState('busy', 'جارٍ تهيئة المحرك…');
   readyPromise = (async () => {
     const workerUrl = new URL('./engine/stockfish-19-lite-single.js', window.location.href);
     const wasmUrl = new URL('./engine/stockfish-19-lite-single.wasm', window.location.href);
@@ -1529,7 +1666,12 @@ async function ensureEngine() {
     worker.onerror = (err) => {
       engineFailed = true;
       console.error('Stockfish Worker Error:', err);
-      status('فشل تحميل المحرك أو ملف WebAssembly. شغّل خادم التطوير عبر npm run dev.', 'error');
+      setEngineState('error', 'تعطل المحرك');
+      try { worker?.terminate(); } catch {}
+      worker = null;
+      readyPromise = null;
+      searchRunning = false;
+      status('حدث خطأ في محرك Stockfish. ستتم إعادة تشغيله تلقائياً عند المحاولة التالية.', 'error');
     };
 
     await waitForEngine(s => s.includes('uciok'), 'uci', 45000);
@@ -1537,6 +1679,7 @@ async function ensureEngine() {
     await waitForEngine(s => s.includes('readyok'), 'isready', 15000);
     worker.postMessage('setoption name Hash value 16');
     worker.postMessage('ucinewgame');
+    setEngineState('ready', 'STOCKFISH 19');
   })();
 
   try {
@@ -1545,6 +1688,7 @@ async function ensureEngine() {
     worker?.terminate();
     worker = null;
     readyPromise = null;
+    setEngineState('error', 'تعطل المحرك');
     throw err;
   }
 }
@@ -1727,7 +1871,8 @@ function displayResults() {
     const score = analyses?.[word];
     byId(`${code}-accuracy`).innerHTML = `${formatNum(score)}<small>%</small>`;
     byId(`${code}-mini-score`).textContent = `${formatNum(score)}%`;
-    byId(`${code}-accuracy-sub`).textContent = `${game.moves.filter(m => m.color === (code === 'white' ? 'w' : 'b')).length} نقلة محلّلة`;
+    const moveCnt = game.moves.filter(m => m.color === (code === 'white' ? 'w' : 'b')).length;
+    byId(`${code}-accuracy-sub`).textContent = `${formatMovesCount(moveCnt)} محلّلة`;
     byId(`${code}-meter`).style.width = Number.isFinite(score) ? `${score}%` : '0%';
   }
 
@@ -2058,25 +2203,30 @@ byId('recording-finish-form').addEventListener('submit', event => {
   } catch (error) { byId('recording-error').textContent = error.message; }
 });
 
-byId('manual-toggle').addEventListener('click', () => manualMode ? leaveManualMode() : enterManualMode());
+byId('manual-toggle').addEventListener('click', () => {
+  if (manualMode && !recordingMode) {
+    if (hasUserGame) leaveManualMode();
+    else enterManualMode(true);
+  } else {
+    enterManualMode();
+  }
+});
 byId('manual-new').addEventListener('click', () => enterManualMode(true));
-byId('manual-exit').addEventListener('click', leaveManualMode);
+byId('manual-exit').addEventListener('click', () => { if (hasUserGame) leaveManualMode(); });
 
 // Clear board and editor triggers
-byId('header-camera-btn')?.addEventListener('click', () => {
-  const cameraInput = byId('screenshot-camera-input');
-  if (cameraInput) {
-    cameraInput.click();
-  } else {
-    byId('screenshot-modal')?.showModal();
-  }
-});
+byId('header-camera-btn')?.addEventListener('click', () => {
+  const isTouch = window.matchMedia?.('(pointer: coarse)')?.matches;
+  const cameraInput = byId('screenshot-camera-input');
+  if (isTouch && cameraInput) {
+    cameraInput.click();
+  } else {
+    const sm = byId('screenshot-modal');
+    if (sm && !sm.open) sm.showModal();
+  }
+});
 byId('header-clear-btn')?.addEventListener('click', () => openBoardEditor(true));
 byId('header-editor-btn')?.addEventListener('click', () => openBoardEditor(false));
-byId('board-clear-btn')?.addEventListener('click', () => openBoardEditor(true));
-byId('board-editor-btn')?.addEventListener('click', () => openBoardEditor(false));
-byId('manual-clear-btn')?.addEventListener('click', () => openBoardEditor(true));
-byId('manual-editor-btn')?.addEventListener('click', () => openBoardEditor(false));
 byId('manual-move-form').addEventListener('submit', event => {
   event.preventDefault(); playManualMove(byId('manual-move-input').value);
 });
@@ -2199,7 +2349,7 @@ new ResizeObserver(entries => {
 // Startup initialization
 initEditorPalette();
 byId('pgn-text').value = DEMO;
-loadGame(DEMO);
+loadGame(DEMO, { userLoaded: false });
 try {
   if (recordingHistory.activeId) recordingSession = recordingHistory.open(recordingHistory.activeId);
 } catch { recordingSaveError = 'تعذر استعادة آخر مباراة. يمكنك فتح مباراة أخرى من السجل.'; }
@@ -2321,5 +2471,6 @@ function applyPositionFromScreenshot(fen) {
 
 initScreenshotFeature({
   onApplyFen: applyPositionFromScreenshot,
-  onStatus: status
+  onStatus: status,
+  onOpenInEditor: fen => openBoardEditor(false, fen)
 });

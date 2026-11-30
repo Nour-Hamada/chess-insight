@@ -169,6 +169,15 @@ export class RecordingHistory {
     this.storage.setItem(RECORDING_HISTORY_KEY, JSON.stringify({ version: 1, activeId: null, records: this.records }));
   }
 
+  delete(id) {
+    const before = this.records.length;
+    this.records = this.records.filter(item => item.session?.id !== id);
+    if (this.records.length === before) return false;
+    if (this.activeId === id) this.activeId = null;
+    this.storage.setItem(RECORDING_HISTORY_KEY, JSON.stringify({ version: 1, activeId: this.activeId, records: this.records }));
+    return true;
+  }
+
   analysisFor(session) {
     const record = this.get(session.id);
     const analysis = record?.analysis;

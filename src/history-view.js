@@ -38,7 +38,7 @@ export function createBoardThumbnail(document, session) {
 }
 
 export function createHistoryCard(document, { session, analysis = null, selected = false,
-  busy = false, renameDisabled = false, onOpen, onDownload, onRename }) {
+  busy = false, renameDisabled = false, onOpen, onDownload, onRename, onDelete }) {
   const make = (tag, className, text) => {
     const element = document.createElement(tag);
     element.className = className;
@@ -112,6 +112,18 @@ export function createHistoryCard(document, { session, analysis = null, selected
   download.addEventListener('click', onDownload);
   actions.append(open, download);
   content.append(title, form, error, players, facts, accuracy, actions);
-  card.append(content, edit);
+  const cornerTools = make('div', 'history-card-tools');
+  cornerTools.appendChild(edit);
+  if (typeof onDelete === 'function') {
+    const del = make('button', 'history-icon-button history-delete');
+    del.type = 'button';
+    del.disabled = busy;
+    del.setAttribute('aria-label', `حذف مباراة ${session.title}`);
+    del.title = 'حذف المباراة';
+    del.innerHTML = icon('M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7');
+    del.addEventListener('click', () => onDelete(session.id));
+    cornerTools.appendChild(del);
+  }
+  card.append(content, cornerTools);
   return card;
 }

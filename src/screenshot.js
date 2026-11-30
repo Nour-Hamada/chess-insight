@@ -2,7 +2,7 @@ import { Chess } from 'chess.js';
 import { getPieceSvg } from './pieces.js';
 import { recognizeScreenshot, validatePlacement } from './screenshot-recognition.js';
 
-export function initScreenshotFeature({ onApplyFen, onStatus }) {
+export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) {
   const modal = document.getElementById('screenshot-modal');
   const openBtn = document.getElementById('open-screenshot-btn');
   const closeBtn = document.getElementById('close-screenshot-btn');
@@ -19,19 +19,15 @@ export function initScreenshotFeature({ onApplyFen, onStatus }) {
   const turnHint = document.getElementById('turn-hint');
   const evaluateBtn = document.getElementById('screenshot-evaluate-btn');
   const resetBtn = document.getElementById('screenshot-reset-btn');
-  const piecePalette = document.getElementById('screenshot-piece-palette');
   const cropOverlay = document.getElementById('screenshot-crop-overlay');
   const rescanOriginalBtn = document.getElementById('screenshot-rescan-original');
 
-  // Transformation buttons
+  // Transformation & quick edit controls
   const btnRotate180 = document.getElementById('btn-rotate-180');
   const btnSwapColors = document.getElementById('btn-swap-colors');
-  const btnFlipV = document.getElementById('btn-flip-v');
-  const btnFlipH = document.getElementById('btn-flip-h');
-  const btnClearBoard = document.getElementById('btn-clear-board');
-
-  // Brush piece buttons
-  const brushButtons = document.querySelectorAll('.tool-piece');
+  const btnOpenInEditor = document.getElementById('btn-open-in-editor');
+  const brushWhiteRow = document.getElementById('screenshot-brush-white');
+  const brushBlackRow = document.getElementById('screenshot-brush-black');
 
   if (!modal) return;
 
@@ -43,6 +39,8 @@ export function initScreenshotFeature({ onApplyFen, onStatus }) {
   let isScanning = false;
   let scanGeneration = 0;
   let cropStart = null;
+  let activeBrush = null; // null (move mode), 'erase', or { color, type }
+  let selectedMiniCell = null; // { r, c } for move mode
 
   const blankGrid = () => Array.from({ length: 8 }, () => Array(8).fill(null));
   
@@ -88,9 +86,13 @@ export function initScreenshotFeature({ onApplyFen, onStatus }) {
     currentImageBlob = null;
     currentImageUrl = null;
     isScanning = false;
+    activeBrush = null;
+    selectedMiniCell = null;
+    syncBrushUi();
     if (cropOverlay) cropOverlay.hidden = true;
     dropzone.hidden = false;
     previewArea.hidden = true;
+    if (resetBtn) resetBtn.hidden = true;
     imgElement.src = '';
     fenInput.value = '';
     scanStatus.textContent = '';
@@ -342,9 +344,104 @@ export function initScreenshotFeature({ onApplyFen, onStatus }) {
     closeModal();
     if (openBtn) {
       openBtn.classList.add('has-screenshot');
-      openBtn.innerHTML = '📷 سكرين شوت (عرض / تعديل)';
     }
     onApplyFen(fen, currentImageBlob);
+  });
+
+  // Build interactive piece brush palette for the mini-board
+  function syncBrushUi() {
+    document.querySelectorAll('#screenshot-brush-bar .tool-piece').forEach(btn => {
+      const erase = btn.dataset.erase === 'true';
+      const isActive = erase
+        ? activeBrush === 'erase'
+        : Boolean(activeBrush && typeof activeBrush === 'object'
+          && activeBrush.color === btn.dataset.color && activeBrush.type === btn.dataset.type);
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-pressed', String(isActive));
+    });
+  }
+
+  function buildBrushBar() {
+    if (!brushWhiteRow || !brushBlackRow) return;
+    brushWhiteRow.replaceChildren();
+    brushBlackRow.replaceChildren();
+    const types = ['k', 'q', 'r', 'b', 'n', 'p'];
+    const names = { k: 'ملك', q: 'وزير', r: 'رخ', b: 'فيل', n: 'حصان', p: 'بيدق' };
+    for (const [color, row, label] of [['w', brushWhiteRow, 'أبيض'], ['b', brushBlackRow, 'أسود']]) {
+      for (const type of types) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'tool-piece';
+        btn.dataset.color = color;
+        btn.dataset.type = type;
+        btn.title = `${names[type]} ${label}`;
+        btn.setAttribute('aria-label', `${names[type]} ${label}`);
+        btn.setAttribute('aria-pressed', 'false');
+        btn.innerHTML = getPieceSvg(color, type);
+        btn.addEventListener('click', () => {
+          selectedMiniCell = null;
+          activeBrush = (activeBrush && typeof activeBrush === 'object'
+            && activeBrush.color === color && activeBrush.type === type) ? null : { color, type };
+          syncBrushUi();
+          renderMiniBoardFromGrid();
+        });
+        row.appendChild(btn);
+      }
+    }
+    const eraseBtn = document.createElement('button');
+    eraseBtn.type = 'button';
+    eraseBtn.className = 'tool-piece tool-erase';
+    eraseBtn.dataset.erase = 'true';
+    eraseBtn.title = 'ممحاة (حذف قطعة بالنقر)';
+    eraseBtn.setAttribute('aria-label', 'ممحاة');
+    eraseBtn.setAttribute('aria-pressed', 'false');
+    eraseBtn.textContent = '✕';
+    eraseBtn.addEventListener('click', () => {
+      selectedMiniCell = null;
+      activeBrush = activeBrush === 'erase' ? null : 'erase';
+      syncBrushUi();
+      renderMiniBoardFromGrid();
+    });
+    brushBlackRow.appendChild(eraseBtn);
+  }
+
+  function refreshValidationStatus() {
+    if (!scanStatus || isScanning) return;
+    const validation = validatePlacement(gridToPlacement());
+    if (validation.ok) {
+      scanStatus.textContent = activeTurn
+        ? '✅ الوضعية جاهزة للتقييم! اضغط «تقييم الوضعية فوراً».'
+        : '✅ الوضعية صحيحة! اختر صاحب الدور (أبيض أو أسود) ثم اضغط تقييم.';
+      scanStatus.className = 'screenshot-status success';
+    } else {
+      scanStatus.textContent = `⚠️ ${validation.reason} — عدّل القطع بالنقر على الرقعة المصغّرة أو اضغط «فتح في المحرر».`;
+      scanStatus.className = 'screenshot-status warning';
+    }
+  }
+
+  btnRotate180?.addEventListener('click', () => {
+    currentGrid = rotateGrid180(currentGrid);
+    selectedMiniCell = null;
+    renderMiniBoardFromGrid();
+    updateFenFromGrid();
+    refreshValidationStatus();
+  });
+
+  btnSwapColors?.addEventListener('click', () => {
+    currentGrid = swapGridColors(currentGrid);
+    selectedMiniCell = null;
+    renderMiniBoardFromGrid();
+    updateFenFromGrid();
+    refreshValidationStatus();
+  });
+
+  btnOpenInEditor?.addEventListener('click', () => {
+    const placement = gridToPlacement();
+    const turn = activeTurn || 'w';
+    closeModal();
+    if (typeof onOpenInEditor === 'function') {
+      onOpenInEditor(`${placement} ${turn} - - 0 1`);
+    }
   });
 
   // Grid Transformation Helpers
@@ -406,6 +503,10 @@ export function initScreenshotFeature({ onApplyFen, onStatus }) {
     updateFenFromGrid();
     dropzone.hidden = true;
     previewArea.hidden = false;
+    if (resetBtn) resetBtn.hidden = false;
+    activeBrush = null;
+    selectedMiniCell = null;
+    syncBrushUi();
 
     if (currentImageUrl) URL.revokeObjectURL(currentImageUrl);
     currentImageUrl = URL.createObjectURL(file);
@@ -564,6 +665,9 @@ export function initScreenshotFeature({ onApplyFen, onStatus }) {
         }
 
         const piece = currentGrid[r][c];
+        if (selectedMiniCell && selectedMiniCell.r === r && selectedMiniCell.c === c) {
+          sq.classList.add('selected');
+        }
         if (piece) {
           const svgWrap = document.createElement('div');
           svgWrap.className = 'mini-piece-svg';
@@ -571,11 +675,47 @@ export function initScreenshotFeature({ onApplyFen, onStatus }) {
           sq.appendChild(svgWrap);
         }
 
+        sq.addEventListener('click', () => {
+          if (isScanning) return;
+          if (activeBrush === 'erase') {
+            currentGrid[r][c] = null;
+          } else if (activeBrush && typeof activeBrush === 'object') {
+            const existing = currentGrid[r][c];
+            if (existing && existing.color === activeBrush.color && existing.type === activeBrush.type) {
+              currentGrid[r][c] = null;
+            } else {
+              currentGrid[r][c] = { color: activeBrush.color, type: activeBrush.type };
+            }
+          } else if (selectedMiniCell) {
+            if (selectedMiniCell.r !== r || selectedMiniCell.c !== c) {
+              currentGrid[r][c] = currentGrid[selectedMiniCell.r][selectedMiniCell.c];
+              currentGrid[selectedMiniCell.r][selectedMiniCell.c] = null;
+            }
+            selectedMiniCell = null;
+          } else if (currentGrid[r][c]) {
+            selectedMiniCell = { r, c };
+          }
+          renderMiniBoardFromGrid();
+          updateFenFromGrid();
+          refreshValidationStatus();
+        });
+
+        sq.addEventListener('contextmenu', e => {
+          e.preventDefault();
+          if (isScanning) return;
+          currentGrid[r][c] = null;
+          selectedMiniCell = null;
+          renderMiniBoardFromGrid();
+          updateFenFromGrid();
+          refreshValidationStatus();
+        });
+
         miniBoard.appendChild(sq);
       }
     }
   }
 
+  buildBrushBar();
   syncTurnUi();
 
   // Initial render
