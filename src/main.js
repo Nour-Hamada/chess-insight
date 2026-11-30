@@ -2123,6 +2123,7 @@ async function resetBoardToStart() {
   selectedSquare = null; pendingPromotion = null; currentHint = null;
   manualEvaluation = null; manualShowBest = false; hintRunning = false;
   position = 0; lastRenderedPosition = 0; flipped = false;
+  byId('header-flip-btn')?.setAttribute('aria-pressed', 'false');
   byId('editor-bar').hidden = true;
   byId('manual-error').textContent = ''; byId('manual-move-input').value = '';
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
@@ -2225,6 +2226,12 @@ byId('header-camera-btn')?.addEventListener('click', () => {
     if (sm && !sm.open) sm.showModal();
   }
 });
+byId('header-new-game-btn')?.addEventListener('click', () => { void resetBoardToStart(); });
+byId('header-flip-btn')?.addEventListener('click', () => {
+  flipped = !flipped;
+  byId('header-flip-btn')?.setAttribute('aria-pressed', String(flipped));
+  renderBoard();
+});
 byId('header-clear-btn')?.addEventListener('click', () => openBoardEditor(true));
 byId('header-editor-btn')?.addEventListener('click', () => openBoardEditor(false));
 byId('manual-move-form').addEventListener('submit', event => {
@@ -2286,6 +2293,7 @@ byId('last-btn').addEventListener('click', () => {
 
 byId('flip-btn').addEventListener('click', () => {
   flipped = !flipped;
+  byId('header-flip-btn')?.setAttribute('aria-pressed', String(flipped));
   renderBoard();
 });
 
