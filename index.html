@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#111419" />
   <meta name="description" content="حلّل مباراة الشطرنج مجاناً باستخدام Stockfish 19 داخل متصفحك بدون خوادم. تقييم كل نقلة، الدقة، ومنحنى الأفضلية." />
   <title>Chess Insight v3 — تحليل دقيق من الصورة</title>
-  <script type="module" crossorigin src="./assets/index-BLCCXokS.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-4AcRx4XT.css">
+  <script type="module" crossorigin src="./assets/index-r-5O9g-Y.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-BPEpanRs.css">
 </head>
 <body>
   <div class="app-layout">
@@ -22,6 +22,8 @@
       </div>
 
       <div class="header-actions">
+        <button id="recording-toggle" class="btn btn-secondary header-btn" type="button" aria-pressed="false">⏺ تسجيل مباراة واقعية</button>
+        <button id="recording-history-btn" class="btn btn-secondary header-btn" type="button">سجل المباريات</button>
         <button id="open-screenshot-btn" class="btn btn-secondary header-btn highlight-btn" type="button" title="لصق أو رفع سكرين شوت رقعة الشطرنج">
           <span>📷</span> لصق سكرين شوت
         </button>
@@ -146,6 +148,36 @@
       <!-- Sidebar Column (Moves List + Review) -->
       <aside class="sidebar-column panel" aria-label="لوحة التحليل والنقلات">
         <h2 class="review-title"><span aria-hidden="true">★</span> مراجعة المباراة</h2>
+        <section id="recording-panel" class="recording-panel" aria-label="تسجيل مباراة واقعية" hidden>
+          <div class="recording-status-card">
+            <div class="recording-status-line"><strong id="recording-state" role="status" aria-live="polite">التسجيل جاهز</strong><b id="recording-score" dir="ltr">*</b></div>
+            <p id="recording-turn">دور الأبيض</p>
+            <small id="recording-save-state" role="status">تُحفظ المباراة تلقائيًا على هذا الجهاز.</small>
+          </div>
+          <label class="recording-field" for="recording-title">اسم المباراة<input id="recording-title" maxlength="120" autocomplete="off" /></label>
+          <div id="recording-players" class="recording-player-fields">
+            <label class="recording-field" for="recording-white">الأبيض<input id="recording-white" maxlength="120" autocomplete="off" placeholder="اسم اللاعب الأبيض" /></label>
+            <label class="recording-field" for="recording-black">الأسود<input id="recording-black" maxlength="120" autocomplete="off" placeholder="اسم اللاعب الأسود" /></label>
+          </div>
+          <p id="recording-instructions" class="manual-instructions">بعد كل نقلة على الرقعة الحقيقية، حرّك القطعة نفسها هنا بالنقر على القطعة ثم وجهتها أو بسحبها. سجّل نقلات الأبيض والأسود بالتناوب.</p>
+          <form id="recording-move-form" class="manual-move-form">
+            <label for="recording-move-input">أو اكتب النقلة</label>
+            <div><input id="recording-move-input" dir="ltr" autocomplete="off" spellcheck="false" placeholder="e4 / Nf3 / e2e4" /><button class="btn btn-secondary" type="submit">تسجيل</button></div>
+          </form>
+          <p id="recording-error" class="manual-error" role="alert"></p>
+          <div class="recording-actions">
+            <button id="recording-finish" class="btn btn-primary" type="button">إنهاء المباراة</button>
+            <button id="recording-download" class="btn btn-secondary" type="button">تنزيل PGN</button>
+            <button id="recording-review" class="btn btn-secondary" type="button" hidden>تحليل المباراة كاملة</button>
+            <button id="recording-undo" class="btn btn-secondary" type="button">تراجع عن آخر نقلة</button>
+            <button id="recording-resume" class="btn btn-secondary" type="button" hidden>متابعة التسجيل</button>
+            <button id="recording-new" class="btn btn-secondary" type="button">تسجيل مباراة جديدة</button>
+          </div>
+          <details id="recording-export" class="recording-export">
+            <summary>النقلات مكتوبة بصيغة PGN</summary>
+            <textarea id="recording-pgn" dir="ltr" readonly spellcheck="false" aria-label="نقلات المباراة بصيغة PGN"></textarea>
+          </details>
+        </section>
         <section id="manual-panel" class="manual-panel" aria-label="تحليل الوضعية يدويًا" hidden>
           <div class="manual-eval-card" aria-live="polite">
             <span class="manual-kicker">تقييم الوضعية الحالية</span>
@@ -296,6 +328,34 @@
     <button id="promotion-cancel" class="btn btn-secondary" type="button">إلغاء</button>
   </dialog>
 
+  <dialog id="recording-finish-dialog" class="recording-dialog" aria-labelledby="recording-finish-title">
+    <form id="recording-finish-form">
+      <h3 id="recording-finish-title">إنهاء المباراة</h3>
+      <p>اختر النتيجة. تُحفظ المباراة ويبدأ تحليل النقلات كاملة تلقائيًا.</p>
+      <label class="recording-field" for="recording-result">نتيجة المباراة
+        <select id="recording-result" required>
+          <option value="" selected disabled>اختر النتيجة</option>
+          <option value="1-0">فوز الأبيض — 1-0</option>
+          <option value="0-1">فوز الأسود — 0-1</option>
+          <option value="1/2-1/2">تعادل — ½-½</option>
+          <option value="*">إيقاف التسجيل دون نتيجة</option>
+        </select>
+      </label>
+      <div class="recording-actions">
+        <button class="btn btn-primary" type="submit">إنهاء وحفظ وتحليل</button>
+        <button id="recording-finish-cancel" class="btn btn-secondary" type="button">إلغاء</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="recording-history-dialog" class="recording-dialog recording-history-dialog" aria-labelledby="recording-history-title">
+    <div class="recording-history-head"><h3 id="recording-history-title">سجل المباريات</h3><button id="recording-history-close" class="btn btn-secondary" type="button" aria-label="إغلاق سجل المباريات">✕</button></div>
+    <p class="manual-instructions">مبارياتك وتحليلاتها محفوظة في هذا المتصفح على هذا الجهاز. يمكنك تعديل اسم أي مباراة وتنزيلها بصيغة PGN.</p>
+    <p id="recording-history-error" class="manual-error" role="alert"></p>
+    <div id="recording-history-list" class="recording-history-list"></div>
+    <button id="recording-history-new" class="btn btn-primary" type="button">تسجيل مباراة جديدة</button>
+  </dialog>
+
   
 
     <!-- PGN Modal Dialog -->
@@ -427,7 +487,7 @@
       </div>
     </div>
   </dialog>
-
+
 </body>
 </html>
 
