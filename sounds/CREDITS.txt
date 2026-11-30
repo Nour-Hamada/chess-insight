@@ -1,13 +1,36 @@
-Wooden chessboard recordings — Jeff Final Boss / El Final Boss
-License: CC0 1.0 Universal (public domain)
+Wooden chess audio — edited November 30, 2026 for Chess Insight
 
-move.mp3: Board Game Wood Piece Placement
-https://licensing.routenote.com/sound-effect/board-game-wood-piece-placement
-Original recording: 546119__el-boss__piece-placement.mp3
+Sources: the two MP3 recordings supplied by the project owner.
 
-capture.mp3: Board Game Wood Piece Capture Chess
-https://licensing.routenote.com/sound-effect/board-game-wood-piece-capture-chess
-Original recording: 546120__el-boss__piece-capture.mp3
+1. "chess pieces" — simone_ds (Freesound), via freesound_community / Pixabay
+   Supplied file: freesound_community-chess-pieces-60890.mp3
+   https://pixabay.com/sound-effects/film-special-effects-chess-pieces-60890/
+2. "ficha de ajedrez" — lucho0880 (Freesound), via freesound_community / Pixabay
+   Supplied file: freesound_community-ficha-de-ajedrez-34722 (1).mp3
+   https://pixabay.com/sound-effects/film-special-effects-ficha-de-ajedrez-34722/
 
-Downloaded from the original public audio previews. Files are unmodified.
-CC0: https://creativecommons.org/publicdomain/zero/1.0/
+Both source pages identify the recordings as available under the Pixabay
+Content License: https://pixabay.com/service/license-summary/
+The original source recordings are not distributed in this sound pack.
+
+Edits: trim leading/trailing silence, remove DC and low-frequency rumble,
+soften edit boundaries, balance peak levels, convert to mono 24 kHz / 96 kbps.
+No added speech or music. Endings are composed from the supplied wooden taps.
+
+wood-move-1.mp3 (0.251 s): source 1, 1.179–1.430 s
+wood-move-2.mp3 (0.275 s): source 1, 2.605–2.880 s
+wood-move-3.mp3 (0.282 s): source 1, 8.148–8.430 s
+wood-move-4.mp3 (0.272 s): source 1, 12.233–12.505 s
+
+wood-capture-1.mp3 (0.460 s): source 1, 16.339–16.565 s, followed by
+  source 2, 0.448–0.765 s, starting at 0.104 s (a lighter lift and heavier landing).
+wood-capture-2.mp3 (0.460 s): source 1, 21.290–21.525 s, followed by
+  source 1, 18.748–19.035 s, starting at 0.118 s.
+
+wood-game-over.mp3 (0.760 s): two lower-pitched wooden taps from source 1,
+  2.605–2.880 s at 0 s (0.89x) and 12.233–12.505 s at 0.255 s (0.78x).
+wood-checkmate.mp3 (0.980 s): source 2, 0.448–0.765 s at 0 s;
+  source 1, 18.748–19.035 s at 0.150 s and 0.405 s (final tap at 0.73x).
+
+Move and capture variants are chosen randomly without an immediate repeat.
+These files replace the earlier Jeff Final Boss placement/capture recordings.
