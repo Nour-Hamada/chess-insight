@@ -194,22 +194,32 @@ function loadGame(pgn, { userLoaded = true } = {}) {
 }
 
 function updateEvalBar(cp, result = null) {
+  const barWrap = byId('eval-bar-wrapper');
   const barFill = byId('eval-bar-fill');
   const barScore = byId('eval-bar-score');
   if (!barFill || !barScore) return;
 
+  if (barWrap) barWrap.classList.toggle('is-flipped', Boolean(flipped));
+
+  const placeScore = (whiteWinning) => {
+    const atBottom = flipped ? !whiteWinning : whiteWinning;
+    barScore.className = `eval-bar-score ${whiteWinning ? 'white-adv' : 'black-adv'} ${atBottom ? 'pos-bottom' : 'pos-top'}`;
+  };
+
   if (result) {
     const whiteWon = result === '1-0';
     barScore.textContent = result;
-    barFill.style.height = `${(flipped ? !whiteWon : whiteWon) ? 100 : 0}%`;
-    barScore.className = `eval-bar-score ${whiteWon ? 'white-adv' : 'black-adv'}`;
+    // White's bar height is ALWAYS White's share (100% if White won, 0% if Black won).
+    // When flipped, CSS anchors the white fill to the top so Black's black bar grows from the bottom.
+    barFill.style.height = `${whiteWon ? 100 : 0}%`;
+    placeScore(whiteWon);
     return;
   }
 
   if (cp === null || cp === undefined) {
     barFill.style.height = '50%';
     barScore.textContent = '0.0';
-    barScore.className = 'eval-bar-score';
+    placeScore(true);
     return;
   }
 
@@ -232,10 +242,9 @@ function updateEvalBar(cp, result = null) {
     text = cp > 0 ? `+${val}` : (cp < 0 ? `-${val}` : '0.0');
   }
 
-  const finalPct = flipped ? (100 - pct) : pct;
-  barFill.style.height = `${finalPct}%`;
+  barFill.style.height = `${pct}%`;
   barScore.textContent = text;
-  barScore.className = finalPct >= 50 ? 'eval-bar-score white-adv' : 'eval-bar-score black-adv';
+  placeScore(cp >= 0);
 }
 
 function boardCells(fen) {

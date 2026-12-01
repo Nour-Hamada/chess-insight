@@ -2786,6 +2786,18 @@ html {
   }
 }
 
+.eval-bar-wrapper.is-flipped .eval-bar-track {
+  justify-content: flex-start;
+}
+.eval-bar-score.pos-bottom {
+  bottom: 5px;
+  top: auto;
+}
+.eval-bar-score.pos-top {
+  top: 5px;
+  bottom: auto;
+}
+
 /* Detected board bounding box & upward-attack orientation pill */
 .screenshot-detected-box {
   position: absolute;
