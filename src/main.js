@@ -399,6 +399,68 @@ function piecesToFen(pieces, turn = 'w', castling = null) {
   return `${rows.join('/')} ${turn} ${cStr} - 0 1`;
 }
 
+function rotatePieces180(pieces) {
+  const files = 'abcdefgh';
+  const rotated = {};
+  for (const [sq, piece] of Object.entries(pieces)) {
+    const fi = files.indexOf(sq[0]);
+    const r = Number(sq[1]);
+    if (fi < 0 || !Number.isFinite(r)) continue;
+    const newSq = `${files[7 - fi]}${9 - r}`;
+    rotated[newSq] = { ...piece };
+  }
+  return rotated;
+}
+
+/**
+ * Enforce that the side visually placed at the BOTTOM of the board ALWAYS attacks UPWARDS
+ * (and the side at the TOP always attacks downwards).
+ * If Black pieces are visually placed at the bottom while coordinates are unflipped (White-at-bottom),
+ * rotates all piece coordinates 180° and flips the board view so every piece stays in its exact
+ * visual square on screen, while Black pawns legally march UPWARD and White pawns march DOWNWARD
+ * (and vice versa if White is placed at the bottom of a flipped board).
+ */
+function normalizeEditorOrientation(pieces, isFlipped) {
+  const visualRowOf = sq => {
+    const rank = Number(sq[1]); // 1..8
+    return isFlipped ? (rank - 1) : (8 - rank); // 0 = visual top, 7 = visual bottom
+  };
+  const wPawns = [], bPawns = [], wAll = [], bAll = [];
+  for (const [sq, p] of Object.entries(pieces)) {
+    const vr = visualRowOf(sq);
+    if (p.color === 'w') {
+      wAll.push(vr);
+      if (p.type === 'p') wPawns.push(vr);
+    } else {
+      bAll.push(vr);
+      if (p.type === 'p') bPawns.push(vr);
+    }
+  }
+  const avg = arr => arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null;
+  const avgWP = avg(wPawns), avgBP = avg(bPawns);
+  const avgW = avg(wAll), avgB = avg(bAll);
+
+  let desiredFlipped = isFlipped;
+  if (avgWP !== null && avgBP !== null && Math.abs(avgBP - avgWP) > 0.25) {
+    desiredFlipped = avgBP > avgWP;
+  } else if (avgBP !== null && avgWP === null) {
+    if (avgW !== null && Math.abs(avgBP - avgW) > 0.5) desiredFlipped = avgBP > avgW;
+    else if (avgBP >= 4.5) desiredFlipped = true;
+    else if (avgBP <= 2.5) desiredFlipped = false;
+  } else if (avgWP !== null && avgBP === null) {
+    if (avgB !== null && Math.abs(avgB - avgWP) > 0.5) desiredFlipped = avgB > avgWP;
+    else if (avgWP <= 2.5) desiredFlipped = true;
+    else if (avgWP >= 4.5) desiredFlipped = false;
+  } else if (avgW !== null && avgB !== null && Math.abs(avgB - avgW) > 0.5) {
+    desiredFlipped = avgB > avgW;
+  }
+
+  if (desiredFlipped !== isFlipped) {
+    return { pieces: rotatePieces180(pieces), flipped: desiredFlipped, rotated: true };
+  }
+  return { pieces, flipped: isFlipped, rotated: false };
+}
+
 function validateFenPosition(fen) {
   const parts = (fen || '').trim().split(/\s+/);
   const placement = parts[0] || '';
@@ -552,7 +614,7 @@ function updateEditorPaletteUI() {
   byId('editor-turn-black')?.classList.toggle('active', editorTurn === 'b');
 }
 
-function openBoardEditor(clear = false, customFen = null) {
+function openBoardEditor(clear = false, customFen = null, perspective = null) {
   const wasManual = manualMode && !recordingMode;
   const currentFen = customFen
     || (wasManual && manualSession ? manualSession.fen : (game ? game.fens[position] : START_FEN));
@@ -561,6 +623,10 @@ function openBoardEditor(clear = false, customFen = null) {
   if (analysisRunning) cancelAnalysis();
   editorMode = true;
   manualMode = false;
+  if (perspective === 'b' || perspective === 'w') {
+    flipped = perspective === 'b';
+    byId('header-flip-btn')?.setAttribute('aria-pressed', String(flipped));
+  }
   if (clear) {
     editorPieces = {};
     editorTurn = 'w';
@@ -594,6 +660,13 @@ function closeBoardEditor() {
 }
 
 function applyBoardEditor() {
+  const normalized = normalizeEditorOrientation(editorPieces, flipped);
+  if (normalized.rotated) {
+    editorPieces = normalized.pieces;
+    flipped = normalized.flipped;
+    byId('header-flip-btn')?.setAttribute('aria-pressed', String(flipped));
+    syncCastlingCheckboxesFromFen(piecesToFen(editorPieces, editorTurn, 'KQkq'), editorPieces);
+  }
   const fen = piecesToFen(editorPieces, editorTurn);
   const validation = validateFenPosition(fen);
   const errEl = byId('editor-error');
@@ -606,7 +679,7 @@ function applyBoardEditor() {
   editorMode = false;
   editorReturnState = null;
   byId('editor-bar').hidden = true;
-  enterManualModeWithFen(validation.fen);
+  enterManualModeWithFen(validation.fen, { flip: flipped });
 }
 
 // Real-board recording uses the same legal board input, with a separate saved game.
@@ -813,14 +886,15 @@ function renderRecordingHistory() {
   byId('recording-history-new').disabled = analysisRunning || hintRunning;
 }
 
-function enterManualModeWithFen(fen) {
+function enterManualModeWithFen(fen, { flip = null } = {}) {
   if (recordingMode || reviewingRecording) leaveManualMode();
   if (analysisRunning) cancelAnalysis();
   const validation = validateFenPosition(fen);
   const safeFen = validation.ok ? validation.fen : ensureKingsInFen(fen);
   manualSession = new ManualSession(safeFen);
   manualMode = true;
-  flipped = safeFen.split(' ')[1] === 'b';
+  if (flip !== null) flipped = Boolean(flip);
+  byId('header-flip-btn')?.setAttribute('aria-pressed', String(flipped));
   manualShowBest = true;
   selectedSquare = null;
   currentHint = null;
@@ -1195,8 +1269,15 @@ function renderBoard() {
       grid.appendChild(sq);
     });
 
+    const orientNote = byId('editor-orientation-note');
+    if (orientNote) {
+      const previewNorm = normalizeEditorOrientation(editorPieces, flipped);
+      orientNote.textContent = previewNorm.flipped
+        ? '⬆️ الهجوم للأعلى: الأسود بالأسفل'
+        : '⬆️ الهجوم للأعلى: الأبيض بالأسفل';
+    }
     byId('move-counter').textContent = `تعديل (${formatPiecesCount(Object.keys(editorPieces).length)})`;
-    byId('move-description').textContent = 'وضع تعديل الرقعة: انقر أو اسحب القطع. زر الفأرة الأيمن يحذف القطعة.';
+    byId('move-description').textContent = 'وضع تعديل الرقعة: الهجوم دائماً باتجاه الأعلى. انقر أو اسحب القطع.';
     return;
   }
 
@@ -2455,23 +2536,29 @@ function ensureKingsInFen(fen) {
   }
 }
 
-function applyPositionFromScreenshot(fen) {
+function applyPositionFromScreenshot(fen, _blob = null, perspective = null) {
   try {
     if (analysisRunning || hintRunning) return;
-    const safeFen = ensureKingsInFen(fen);
+    const validation = validateFenPosition(fen);
+    const safeFen = validation.ok ? validation.fen : ensureKingsInFen(fen);
     const session = new ManualSession(safeFen);
     if (recordingMode || reviewingRecording) leaveManualMode();
     if (!manualMode) enterManualMode(true);
     manualSession = session;
-    // The chosen side to move sits at the bottom, so the best move reads from their view.
-    flipped = safeFen.split(' ')[1] === 'b';
+    // Keep the visually bottom side attacking UPWARDS (never flip solely based on turn).
+    if (perspective === 'b' || perspective === 'w') {
+      flipped = perspective === 'b';
+    } else {
+      flipped = false;
+    }
+    byId('header-flip-btn')?.setAttribute('aria-pressed', String(flipped));
     manualShowBest = true;
     selectedSquare = null;
     currentHint = null;
     renderBoard();
     renderMoves();
     requestManualEvaluation();
-    status('تم استخراج وضعية السكرين شوت، وجارٍ تقييم الموقف بمحرك Stockfish 19…', 'success');
+    status('تم استخراج وضعية الصورة، وجارٍ تقييم الموقف بمحرك Stockfish 19…', 'success');
   } catch (err) {
     status('تعذر تحميل الوضعية: ' + (err.message || err), 'error');
   }
@@ -2480,5 +2567,5 @@ function applyPositionFromScreenshot(fen) {
 initScreenshotFeature({
   onApplyFen: applyPositionFromScreenshot,
   onStatus: status,
-  onOpenInEditor: fen => openBoardEditor(false, fen)
+  onOpenInEditor: (fen, perspective) => openBoardEditor(false, fen, perspective)
 });

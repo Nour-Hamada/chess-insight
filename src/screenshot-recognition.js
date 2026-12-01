@@ -2,7 +2,9 @@ import { recognizeGrayscaleBoard } from './grayscale-board-recognition.js';
 // Local, confidence-aware screenshot recognition. No chess image is uploaded.
 // ONNX model and WASM assets are served by Chess Insight, not third-party CDNs.
 const getStaticBase = () => new URL('.', document.baseURI).href;
-let recognizerPromise;
+const LABELS = '1KQRBNPkqrbnp';
+const MAX_DETECT_DIM = 1600;
+let runtimePromise;
 
 export function cleanPlacement(placement) {
   if (typeof placement !== 'string') return placement;
@@ -83,32 +85,364 @@ export function validatePlacement(placement) {
   return { ok: true, reason: '' };
 }
 
-async function getRecognizer() {
-  if (!recognizerPromise) {
-    recognizerPromise = import('@scoriiu/fenshot').then(({ createRecognizer, resolveOrientation }) => ({
-      recognizer: createRecognizer({
-        modelUrl: new URL('models/chess-tiles-v2.onnx', getStaticBase()).href,
-        wasmPaths: new URL('ort/', getStaticBase()).href,
-      }),
-      resolveOrientation,
-    })).catch(error => {
-      recognizerPromise = null; // A transient CDN failure must be retryable.
+export function flipPlacement180(placement) {
+  return placement
+    .split('/')
+    .reverse()
+    .map(row => row.split('').reverse().join(''))
+    .join('/');
+}
+
+/**
+ * Determine board perspective so the side visually at the bottom ALWAYS attacks upward.
+ * Input `placement` is read as top-of-image = row 0 (rank 8), bottom-of-image = row 7 (rank 1).
+ * If Black is visually at the bottom (and White at the top), rotates 180 degrees into
+ * canonical FEN (White ranks 1-2, Black ranks 7-8) and returns `orientation: 'black'`.
+ */
+export function resolveBoardOrientation(placement) {
+  if (typeof placement !== 'string') return { placement, orientation: 'white' };
+  const rows = placement.trim().split('/');
+  if (rows.length !== 8) return { placement, orientation: 'white' };
+
+  const wPawns = [], bPawns = [];
+  const wAll = [], bAll = [];
+  let wKingRow = null, bKingRow = null;
+
+  for (let r = 0; r < 8; r++) {
+    for (const ch of rows[r]) {
+      if (/^[1-8]$/.test(ch)) continue;
+      const isWhite = ch === ch.toUpperCase();
+      if (isWhite) wAll.push(r);
+      else bAll.push(r);
+      if (ch === 'P') wPawns.push(r);
+      else if (ch === 'p') bPawns.push(r);
+      else if (ch === 'K') wKingRow = r;
+      else if (ch === 'k') bKingRow = r;
+    }
+  }
+
+  const avg = arr => arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null;
+  let blackAtBottom = false;
+
+  const avgWP = avg(wPawns);
+  const avgBP = avg(bPawns);
+  if (avgWP !== null && avgBP !== null && Math.abs(avgBP - avgWP) > 0.25) {
+    // Row 0 is top, Row 7 is bottom. Larger row index = closer to bottom of image.
+    blackAtBottom = avgBP > avgWP;
+  } else if (avgWP !== null && avgBP === null) {
+    // Only White pawns: if they sit near the top (rows 1..2), White is at the top -> Black at bottom.
+    const avgAllB = avg(bAll);
+    if (avgAllB !== null && avgAllB > avgWP + 0.5) blackAtBottom = true;
+    else if (avgWP <= 2.2) blackAtBottom = true;
+  } else if (avgBP !== null && avgWP === null) {
+    // Only Black pawns: if they sit near the bottom (rows 5..6), Black is at the bottom.
+    const avgAllW = avg(wAll);
+    if (avgAllW !== null && avgBP > avgAllW + 0.5) blackAtBottom = true;
+    else if (avgBP >= 4.8) blackAtBottom = true;
+  } else {
+    // Pawnless position: use average row of all pieces, breaking ties with kings.
+    const avgW = avg(wAll);
+    const avgB = avg(bAll);
+    if (avgW !== null && avgB !== null && Math.abs(avgB - avgW) > 0.5) {
+      blackAtBottom = avgB > avgW;
+    } else if (wKingRow !== null && bKingRow !== null && Math.abs(bKingRow - wKingRow) >= 2) {
+      blackAtBottom = bKingRow > wKingRow;
+    }
+  }
+
+  if (blackAtBottom) {
+    return { placement: flipPlacement180(placement), orientation: 'black' };
+  }
+  return { placement, orientation: 'white' };
+}
+
+/**
+ * Decode [64, 13] CNN probabilities into FEN placement using chess-constrained decoding:
+ * - Forbids impossible pawns on rank 1 / rank 8 (picks best non-pawn class instead).
+ * - Deduplicates extra kings (keeps strongest king, demotes duplicates to runner-up class).
+ * - Rescues a missing king when a strong runner-up king probability exists (>= 0.14).
+ */
+export function decodeProbsConstrained(probs) {
+  // Model tiles are ordered rank=0..7 (A1..H1 up to A8..H8), file=0..7.
+  const pickedIdx = new Int8Array(64);
+  const pickedProb = new Float32Array(64);
+  const WHITE_KING = 1; // 'K'
+  const BLACK_KING = 7; // 'k'
+  const WHITE_PAWN = 6; // 'P'
+  const BLACK_PAWN = 12; // 'p'
+
+  const bestClass = (tile, forbidSet) => {
+    let bestC = 0;
+    let bestP = -1;
+    for (let c = 0; c < 13; c++) {
+      if (forbidSet && forbidSet.has(c)) continue;
+      const p = probs[tile * 13 + c];
+      if (p > bestP) { bestP = p; bestC = c; }
+    }
+    return { c: bestC, p: bestP };
+  };
+
+  for (let tile = 0; tile < 64; tile++) {
+    const rank = Math.floor(tile / 8); // 0 = bottom rank (1), 7 = top rank (8)
+    const forbid = (rank === 0 || rank === 7) ? new Set([WHITE_PAWN, BLACK_PAWN]) : null;
+    const { c, p } = bestClass(tile, forbid);
+    pickedIdx[tile] = c;
+    pickedProb[tile] = p;
+  }
+
+  // Enforce at most 1 king per color and rescue a missing king if board has pieces of that color
+  for (const [kingCls, colorStart, colorEnd] of [[WHITE_KING, 1, 6], [BLACK_KING, 7, 12]]) {
+    const kingTiles = [];
+    let colorPieces = 0;
+    for (let tile = 0; tile < 64; tile++) {
+      if (pickedIdx[tile] === kingCls) kingTiles.push(tile);
+      if (pickedIdx[tile] >= colorStart && pickedIdx[tile] <= colorEnd) colorPieces++;
+    }
+    if (kingTiles.length > 1) {
+      kingTiles.sort((a, b) => probs[b * 13 + kingCls] - probs[a * 13 + kingCls]);
+      for (let i = 1; i < kingTiles.length; i++) {
+        const tile = kingTiles[i];
+        const rank = Math.floor(tile / 8);
+        const forbid = new Set([kingCls]);
+        if (rank === 0 || rank === 7) { forbid.add(WHITE_PAWN); forbid.add(BLACK_PAWN); }
+        const alt = bestClass(tile, forbid);
+        pickedIdx[tile] = alt.c;
+        pickedProb[tile] = alt.p;
+      }
+    } else if (kingTiles.length === 0 && colorPieces >= 1) {
+      let bestTile = -1;
+      let bestKingP = 0.14;
+      for (let tile = 0; tile < 64; tile++) {
+        const kp = probs[tile * 13 + kingCls];
+        if (kp > bestKingP && pickedIdx[tile] !== WHITE_KING && pickedIdx[tile] !== BLACK_KING) {
+          bestKingP = kp;
+          bestTile = tile;
+        }
+      }
+      if (bestTile !== -1) {
+        pickedIdx[bestTile] = kingCls;
+        pickedProb[bestTile] = bestKingP;
+      }
+    }
+  }
+
+  const ranks = [];
+  let sumConf = 0;
+  let minConf = 1;
+  for (let r = 7; r >= 0; r--) {
+    let row = '';
+    for (let f = 0; f < 8; f++) {
+      const tile = r * 8 + f;
+      row += LABELS[pickedIdx[tile]];
+      sumConf += pickedProb[tile];
+      if (pickedProb[tile] < minConf) minConf = pickedProb[tile];
+    }
+    ranks.push(row);
+  }
+  const placement = ranks.join('/').replace(/1{2,}/g, m => String(m.length));
+  return {
+    placement,
+    meanConfidence: sumConf / 64,
+    minConfidence: minConf,
+  };
+}
+
+async function getRuntime() {
+  if (!runtimePromise) {
+    runtimePromise = (async () => {
+      const [fenshot, ort] = await Promise.all([
+        import('@scoriiu/fenshot'),
+        import('onnxruntime-web/wasm'),
+      ]);
+      ort.env.wasm.wasmPaths = new URL('ort/', getStaticBase()).href;
+      // Avoid SharedArrayBuffer worker errors on hosts without COOP/COEP (like GitHub Pages).
+      if (typeof SharedArrayBuffer === 'undefined') {
+        ort.env.wasm.numThreads = 1;
+      }
+      const modelUrl = new URL('models/chess-tiles-v2.onnx', getStaticBase()).href;
+      const session = await ort.InferenceSession.create(modelUrl, {
+        executionProviders: ['wasm'],
+      });
+      return { fenshot, ort, session };
+    })().catch(error => {
+      runtimePromise = null;
       throw error;
     });
   }
-  return recognizerPromise;
+  return runtimePromise;
+}
+
+function bitmapToGray(img, rotationDeg = 0) {
+  const srcW = 'naturalWidth' in img ? img.naturalWidth : img.width;
+  const srcH = 'naturalHeight' in img ? img.naturalHeight : img.height;
+  const scale = Math.min(1, MAX_DETECT_DIM / Math.max(srcW, srcH));
+  const dw = Math.max(1, Math.round(srcW * scale));
+  const dh = Math.max(1, Math.round(srcH * scale));
+  const rotated90 = rotationDeg === 90 || rotationDeg === 270;
+  const cw = rotated90 ? dh : dw;
+  const ch = rotated90 ? dw : dh;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = cw;
+  canvas.height = ch;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) throw new Error('Canvas 2d context unavailable');
+  ctx.save();
+  ctx.translate(cw / 2, ch / 2);
+  if (rotationDeg) ctx.rotate((rotationDeg * Math.PI) / 180);
+  ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+  ctx.restore();
+
+  const rgba = ctx.getImageData(0, 0, cw, ch).data;
+  const data = new Float32Array(cw * ch);
+  for (let i = 0, j = 0; i < rgba.length; i += 4, j++) {
+    data[j] = 0.299 * rgba[i] + 0.587 * rgba[i + 1] + 0.114 * rgba[i + 2];
+  }
+  return { data, width: cw, height: ch, scale };
+}
+
+function normalizeContrast(gray) {
+  const { data, width, height } = gray;
+  const hist = new Uint32Array(256);
+  for (let i = 0; i < data.length; i++) {
+    hist[Math.max(0, Math.min(255, Math.round(data[i])))]++;
+  }
+  const total = data.length;
+  const lowCut = total * 0.02;
+  const highCut = total * 0.98;
+  let acc = 0, lo = 0, hi = 255;
+  for (let i = 0; i < 256; i++) {
+    acc += hist[i];
+    if (acc >= lowCut) { lo = i; break; }
+  }
+  acc = 0;
+  for (let i = 255; i >= 0; i--) {
+    acc += hist[i];
+    if (acc >= total - highCut) { hi = i; break; }
+  }
+  const span = Math.max(1, hi - lo);
+  const out = new Float32Array(data.length);
+  for (let i = 0; i < data.length; i++) {
+    out[i] = Math.max(0, Math.min(255, ((data[i] - lo) * 255) / span));
+  }
+  return { data: out, width, height, scale: gray.scale };
+}
+
+async function classifyBox(runtime, gray, corners) {
+  const { fenshot, ort, session } = runtime;
+  const tiles = fenshot.extractTiles(gray, corners);
+  const out = await session.run({ tiles: new ort.Tensor('float32', tiles, [64, 1024]) });
+  const probs = out['probs'].data;
+  const raw = fenshot.probsToPlacement(probs);
+  const constrained = decodeProbsConstrained(probs);
+
+  // Prefer constrained decode if raw fails validation or has edge-rank pawns
+  const rawClean = cleanPlacement(raw.placement);
+  const rawValid = validatePlacement(rawClean).ok;
+  const conValid = validatePlacement(constrained.placement).ok;
+  const chosen = (!rawValid && conValid) ? constrained : {
+    placement: rawClean,
+    meanConfidence: raw.meanConfidence,
+    minConfidence: raw.minConfidence,
+  };
+  const oriented = resolveBoardOrientation(chosen.placement);
+  const finalPlacement = cleanPlacement(oriented.placement);
+  const validation = validatePlacement(finalPlacement);
+
+  return {
+    placement: finalPlacement,
+    orientation: oriented.orientation,
+    corners,
+    valid: validation.ok,
+    reason: validation.reason,
+    meanConfidence: chosen.meanConfidence,
+    minConfidence: chosen.minConfidence,
+    reliable: Boolean(validation.ok && chosen.meanConfidence >= 0.85 && chosen.minConfidence >= 0.55),
+    plausible: validation.ok,
+    method: 'onnx-vision',
+  };
+}
+
+function candidateScore(c) {
+  if (!c || !c.placement) return -1;
+  const pieceCount = c.placement.replace(/[1-8/]/g, '').length;
+  if (pieceCount === 0) return 0;
+  return (c.valid ? 10 : 0)
+    + (c.reliable ? 4 : 0)
+    + c.meanConfidence * 3
+    + c.minConfidence * 1.5
+    + Math.min(pieceCount, 32) * 0.01;
+}
+
+async function runOnGray(runtime, gray, { cropped = false } = {}) {
+  const { fenshot } = runtime;
+  const candidates = [];
+
+  // 1. If user explicitly cropped the board (or image is nearly square), test direct full-frame & tiny border insets
+  const isNearSquare = Math.abs(gray.width - gray.height) <= Math.max(gray.width, gray.height) * 0.1;
+  if (cropped || isNearSquare) {
+    const insets = cropped ? [0, 0.018, 0.035] : [0, 0.025];
+    for (const inset of insets) {
+      const dx = gray.width * inset;
+      const dy = gray.height * inset;
+      const box = { x0: dx, y0: dy, x1: gray.width - dx, y1: gray.height - dy };
+      const cand = await classifyBox(runtime, gray, box);
+      candidates.push(cand);
+      if (cand.reliable && cand.meanConfidence >= 0.94) return cand;
+    }
+    // Also try snapCorners refinement on the full frame
+    const fullBox = { x0: 0, y0: 0, x1: gray.width, y1: gray.height };
+    const snapped = fenshot.snapCorners(gray, fullBox);
+    if (snapped.x1 - snapped.x0 > gray.width * 0.75 && snapped.y1 - snapped.y0 > gray.height * 0.75) {
+      candidates.push(await classifyBox(runtime, gray, snapped));
+    }
+  }
+
+  // 2. Run fenshot's Hough gradient + checkerboard detector (up to 3 passes)
+  let working = gray;
+  for (let pass = 0; pass < 3; pass++) {
+    const corners = fenshot.findChessboardCorners(working);
+    if (!corners) break;
+    const rawCand = await classifyBox(runtime, gray, corners);
+    candidates.push(rawCand);
+    const snapped = fenshot.snapCorners(gray, corners);
+    if (snapped.x0 !== corners.x0 || snapped.y0 !== corners.y0 || snapped.x1 !== corners.x1 || snapped.y1 !== corners.y1) {
+      candidates.push(await classifyBox(runtime, gray, snapped));
+    }
+    const bestSoFar = candidates.reduce((a, b) => candidateScore(b) > candidateScore(a) ? b : a, null);
+    if (bestSoFar?.reliable && bestSoFar.meanConfidence >= 0.92) return bestSoFar;
+
+    // Mask out this box and search for another board region on the page
+    const masked = Float32Array.from(working.data);
+    const x0 = Math.max(0, Math.floor(corners.x0));
+    const y0 = Math.max(0, Math.floor(corners.y0));
+    const x1 = Math.min(working.width, Math.ceil(corners.x1));
+    const y1 = Math.min(working.height, Math.ceil(corners.y1));
+    for (let y = y0; y < y1; y++) masked.fill(128, y * working.width + x0, y * working.width + x1);
+    working = { data: masked, width: working.width, height: working.height, scale: working.scale };
+  }
+
+  // 3. Fallback for rectangular screenshots where corner detection missed: try centered square crop
+  if (!candidates.some(c => c.valid)) {
+    const side = Math.min(gray.width, gray.height);
+    const x0 = (gray.width - side) / 2;
+    const y0 = (gray.height - side) / 2;
+    candidates.push(await classifyBox(runtime, gray, { x0, y0, x1: x0 + side, y1: y0 + side }));
+  }
+
+  return candidates.reduce((a, b) => candidateScore(b) > candidateScore(a) ? b : a, null);
 }
 
 async function cropModelBoard(source, corners) {
   if (!corners || !('createImageBitmap' in window)) return null;
   const img = await createImageBitmap(source);
   try {
-    const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+    const scale = Math.min(1, MAX_DETECT_DIM / Math.max(img.width, img.height));
     const x = Math.max(0, corners.x0 / scale);
     const y = Math.max(0, corners.y0 / scale);
     const width = Math.min(img.width - x, (corners.x1 - corners.x0) / scale);
     const height = Math.min(img.height - y, (corners.y1 - corners.y0) / scale);
-    if (width < 140 || height < 140 || Math.abs(width - height) > Math.max(width, height) * .08) return null;
+    if (width < 140 || height < 140 || Math.abs(width - height) > Math.max(width, height) * 0.08) return null;
     const c = document.createElement('canvas');
     c.width = 752;
     c.height = 752;
@@ -117,60 +451,113 @@ async function cropModelBoard(source, corners) {
   } finally { img.close?.(); }
 }
 
-export async function recognizeScreenshot(source) {
+function normalizeCornersForImage(corners, gray) {
+  if (!corners || !gray) return null;
+  return {
+    x0: Math.max(0, Math.min(1, corners.x0 / gray.width)),
+    y0: Math.max(0, Math.min(1, corners.y0 / gray.height)),
+    x1: Math.max(0, Math.min(1, corners.x1 / gray.width)),
+    y1: Math.max(0, Math.min(1, corners.y1 / gray.height)),
+  };
+}
+
+export async function recognizeScreenshot(source, { cropped = false } = {}) {
   let grayscaleCandidate = null;
   try {
     const local = await recognizeGrayscaleBoard(source);
     if (local && validatePlacement(local.placement).ok) {
-      grayscaleCandidate = local;
-      if (local.reliable) return local;
+      const oriented = resolveBoardOrientation(local.placement);
+      grayscaleCandidate = { ...local, placement: oriented.placement, orientation: oriented.orientation };
+      if (local.reliable) return grayscaleCandidate;
     }
   } catch (error) { console.debug('Grayscale scanner not available:', error); }
 
-  const { recognizer, resolveOrientation } = await getRecognizer();
-  const result = await recognizer.recognize(source);
-  if (!result) {
-    return grayscaleCandidate ? {
-      ...grayscaleCandidate, reliable: false,
-      reason: 'القطع الظاهرة ليست مؤكدة. راجع الرقعة يدوياً.',
-    } : { placement: null, reliable: false, reason: 'لم يُكتشف إطار رقعة 8×8 في الصورة.' };
-  }
-  let croppedCandidate = null;
+  const runtime = await getRuntime();
+  const img = source instanceof File || source instanceof Blob ? await createImageBitmap(source) : source;
   try {
-    const cropped = await cropModelBoard(source, result.corners);
-    if (cropped) {
-      const local = await recognizeGrayscaleBoard(cropped);
-      if (local && validatePlacement(local.placement).ok) {
-        croppedCandidate = local;
-        if (local.reliable) return local;
+    const gray0 = bitmapToGray(img, 0);
+    let best = await runOnGray(runtime, gray0, { cropped });
+    let bestGray = gray0;
+    let bestRotation = 0;
+
+    // Pass 2: Contrast-normalized grayscale (rescues dim camera photos, glare & low-contrast themes)
+    if (!best?.reliable) {
+      const normGray = normalizeContrast(gray0);
+      const normCand = await runOnGray(runtime, normGray, { cropped });
+      if (candidateScore(normCand) > candidateScore(best)) {
+        best = normCand;
+        bestGray = normGray;
       }
     }
-  } catch (error) { console.debug('Model crop scanner not available:', error); }
 
-  const rawPlacement = cleanPlacement(result.placement);
-  const oriented = resolveOrientation(rawPlacement);
-  const placement = cleanPlacement(oriented.placement);
-  const validation = validatePlacement(placement);
-  const scanned = {
-    placement: placement,
-    reliable: Boolean(result.reliable && result.plausible && validation.ok),
-    reason: validation.reason || (!result.reliable || !result.plausible
-      ? 'بعض القطع غير مؤكدة، ولن نعتمد النتيجة تلقائياً.' : ''),
-    meanConfidence: result.meanConfidence,
-    minConfidence: result.minConfidence,
-    orientation: oriented.orientation,
-    method: 'onnx-vision',
-  };
+    // Pass 3: Rotation rescue (180° upside-down photo, then 90°/270° sideways camera shots)
+    if (!best?.valid || best.meanConfidence < 0.82) {
+      for (const deg of [180, 90, 270]) {
+        const rotGray = bitmapToGray(img, deg);
+        const rotCand = await runOnGray(runtime, rotGray, { cropped });
+        if (candidateScore(rotCand) > candidateScore(best) + 0.35) {
+          best = rotCand;
+          bestGray = rotGray;
+          bestRotation = deg;
+          if (best.reliable) break;
+        }
+      }
+    }
 
-  const competing = croppedCandidate || grayscaleCandidate;
-  if (competing && competing.placement !== scanned.placement) {
-    // Two detectors disagree on the same board: request a visual review
-    // rather than trusting a misleading neural-network confidence score.
-    return {
-      ...((competing.meanError < 34) ? competing : scanned),
-      reliable: false,
-      reason: 'التعرّف البصري أعطى نتائج متعارضة. راجع القطع أو حدّد إطار الرقعة بالسحب قبل التقييم.',
+    if (!best || !best.placement) {
+      return grayscaleCandidate ? {
+        ...grayscaleCandidate,
+        reliable: false,
+        reason: 'القطع الظاهرة ليست مؤكدة. راجع الرقعة يدوياً.',
+      } : { placement: null, reliable: false, reason: 'لم يُكتشف إطار رقعة 8×8 في الصورة.' };
+    }
+
+    // Check grayscale template recognizer on the detected board crop (for Chess.com neutral gray boards)
+    let croppedCandidate = null;
+    if (bestRotation === 0 && best.corners) {
+      try {
+        const croppedBlob = await cropModelBoard(source, best.corners);
+        if (croppedBlob) {
+          const local = await recognizeGrayscaleBoard(croppedBlob);
+          if (local && validatePlacement(local.placement).ok) {
+            const oriented = resolveBoardOrientation(local.placement);
+            croppedCandidate = { ...local, placement: oriented.placement, orientation: oriented.orientation };
+            if (local.reliable) {
+              return {
+                ...croppedCandidate,
+                detectedBox: normalizeCornersForImage(best.corners, bestGray),
+              };
+            }
+          }
+        }
+      } catch (error) { console.debug('Model crop scanner not available:', error); }
+    }
+
+    const detectedBox = bestRotation === 0 ? normalizeCornersForImage(best.corners, bestGray) : null;
+    const scanned = {
+      placement: best.placement,
+      reliable: best.reliable,
+      reason: best.reason || (!best.reliable ? 'بعض القطع غير مؤكدة — راجع الرقعة المصغّرة أو اسحب مربعاً دقيقاً حول الرقعة.' : ''),
+      meanConfidence: best.meanConfidence,
+      minConfidence: best.minConfidence,
+      orientation: best.orientation,
+      detectedBox,
+      rotationApplied: bestRotation,
+      method: 'onnx-vision',
     };
+
+    const competing = croppedCandidate || grayscaleCandidate;
+    if (competing && competing.placement !== scanned.placement && !scanned.reliable) {
+      return {
+        ...((competing.meanError < 34) ? competing : scanned),
+        detectedBox,
+        reliable: false,
+        reason: 'التعرّف البصري أعطى نتائج متعارضة. راجع القطع أو حدّد إطار الرقعة بالسحب قبل التقييم.',
+      };
+    }
+
+    return scanned;
+  } finally {
+    img.close?.();
   }
-  return scanned;
 }

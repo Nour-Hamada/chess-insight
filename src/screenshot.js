@@ -20,6 +20,8 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
   const evaluateBtn = document.getElementById('screenshot-evaluate-btn');
   const resetBtn = document.getElementById('screenshot-reset-btn');
   const cropOverlay = document.getElementById('screenshot-crop-overlay');
+  const detectedBoxEl = document.getElementById('screenshot-detected-box');
+  const orientationBadge = document.getElementById('screenshot-orientation-badge');
   const rescanOriginalBtn = document.getElementById('screenshot-rescan-original');
 
   // Transformation & quick edit controls
@@ -34,6 +36,7 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
   // 8x8 piece grid: null or { color: 'w'|'b', type: 'p'|'n'|'b'|'r'|'q'|'k' }
   let currentGrid = createInitialGrid();
   let activeTurn = null; // Chosen explicitly by the user; never assumed.
+  let boardPerspective = 'w'; // 'w' = White at bottom attacking UP; 'b' = Black at bottom attacking UP.
   let currentImageBlob = null;
   let currentImageUrl = null;
   let isScanning = false;
@@ -79,10 +82,41 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
     }
   }
 
+  function syncOrientationBadge() {
+    if (!orientationBadge) return;
+    orientationBadge.textContent = boardPerspective === 'b'
+      ? '⬆️ الهجوم للأعلى: الأسود بالأسفل'
+      : '⬆️ الهجوم للأعلى: الأبيض بالأسفل';
+  }
+
+  function showDetectedBox(box) {
+    if (!detectedBoxEl) return;
+    if (!box) {
+      detectedBoxEl.hidden = true;
+      return;
+    }
+    const apply = () => {
+      const rect = imgElement.getBoundingClientRect();
+      const stage = imgElement.parentElement?.getBoundingClientRect();
+      if (!rect.width || !rect.height || !stage) return;
+      detectedBoxEl.hidden = false;
+      Object.assign(detectedBoxEl.style, {
+        left: `${rect.left - stage.left + box.x0 * rect.width}px`,
+        top: `${rect.top - stage.top + box.y0 * rect.height}px`,
+        width: `${(box.x1 - box.x0) * rect.width}px`,
+        height: `${(box.y1 - box.y0) * rect.height}px`,
+      });
+    };
+    if (imgElement.complete && imgElement.naturalWidth) apply();
+    else imgElement.addEventListener('load', apply, { once: true });
+  }
+
   function resetView() {
     scanGeneration++; // Invalidates a previous asynchronous recognition attempt.
     currentGrid = createInitialGrid();
     clearTurnChoice();
+    boardPerspective = 'w';
+    syncOrientationBadge();
     currentImageBlob = null;
     currentImageUrl = null;
     isScanning = false;
@@ -90,6 +124,7 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
     selectedMiniCell = null;
     syncBrushUi();
     if (cropOverlay) cropOverlay.hidden = true;
+    if (detectedBoxEl) detectedBoxEl.hidden = true;
     dropzone.hidden = false;
     previewArea.hidden = true;
     if (resetBtn) resetBtn.hidden = true;
@@ -105,8 +140,14 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
     openModal();
   });
 
-  closeBtn?.addEventListener('click', closeModal);
-  resetBtn?.addEventListener('click', resetView);
+  closeBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    closeModal();
+  });
+  resetBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    resetView();
+  });
 
   modal.addEventListener('click', (e) => {
     if (e.target === modal) {
@@ -345,7 +386,7 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
     if (openBtn) {
       openBtn.classList.add('has-screenshot');
     }
-    onApplyFen(fen, currentImageBlob);
+    onApplyFen(fen, currentImageBlob, boardPerspective);
   });
 
   // Build interactive piece brush palette for the mini-board
@@ -421,6 +462,8 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
 
   btnRotate180?.addEventListener('click', () => {
     currentGrid = rotateGrid180(currentGrid);
+    boardPerspective = boardPerspective === 'w' ? 'b' : 'w';
+    syncOrientationBadge();
     selectedMiniCell = null;
     renderMiniBoardFromGrid();
     updateFenFromGrid();
@@ -440,7 +483,7 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
     const turn = activeTurn || 'w';
     closeModal();
     if (typeof onOpenInEditor === 'function') {
-      onOpenInEditor(`${placement} ${turn} - - 0 1`);
+      onOpenInEditor(`${placement} ${turn} - - 0 1`, boardPerspective);
     }
   });
 
@@ -519,6 +562,7 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
   async function scanImage(file, cropped) {
     const sequence = ++scanGeneration;
     isScanning = true;
+    if (cropped && detectedBoxEl) detectedBoxEl.hidden = true;
     validateSubmit();
     scanStatus.textContent = cropped
       ? '⏳ جارٍ تحليل الرقعة المحددة باستخدام نموذج التعرّف البصري…'
@@ -526,18 +570,24 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
     scanStatus.className = 'screenshot-status loading';
     try {
       // A browser-side ONNX neural model detects board bounds and each piece.
-      const result = await recognizeScreenshot(file);
+      const result = await recognizeScreenshot(file, { cropped });
       if (sequence !== scanGeneration) return;
+      if (!cropped) showDetectedBox(result.detectedBox || null);
       if (result.placement) {
+        boardPerspective = result.orientation === 'black' ? 'b' : 'w';
+        syncOrientationBadge();
         gridFromPlacement(result.placement);
         renderMiniBoardFromGrid();
         updateFenFromGrid();
         const validation = validatePlacement(result.placement);
         if (validation.ok) {
-          scanStatus.textContent = '✅ تم استخراج الوضعية بنجاح تلقائياً! حدد صاحب الدور (أبيض أو أسود) واضغط تقييم.';
+          const orientText = boardPerspective === 'b' ? ' (الأسود بالأسفل ⬆️)' : ' (الأبيض بالأسفل ⬆️)';
+          scanStatus.textContent = result.reliable
+            ? `✅ تم استخراج الوضعية بنجاح تلقائياً${orientText}! حدد صاحب الدور واضغط تقييم.`
+            : `✅ تم استخراج الوضعية${orientText}. راجع القطع سريعاً، حدد صاحب الدور، ثم اضغط تقييم.`;
           scanStatus.className = 'screenshot-status success';
         } else {
-          scanStatus.textContent = `⚠️ تم رصد بعض القطع: ${validation.reason} يمكنك تعديل القطع بالنقر عليها أو فتح «تعديل الرقعة».`;
+          scanStatus.textContent = `⚠️ تم رصد بعض القطع: ${validation.reason} عدّلها بالنقر على الرقعة المصغّرة أو اسحب مربعاً حول الرقعة.`;
           scanStatus.className = 'screenshot-status warning';
         }
       } else {
@@ -545,7 +595,7 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
         renderMiniBoardFromGrid();
         updateFenFromGrid();
         scanStatus.textContent = '⚠️ ' + (result.reason || 'تعذر التعرّف بشكل موثوق على الرقعة.') +
-          ' تأكد من وضوح الصورة، أو اسحب مربعاً حول الرقعة، أو استخدم «تعديل الرقعة».';
+          ' اسحب مربعاً دقيقاً حول الرقعة في الصورة لإعادة القراءة، أو اضغط «فتح في المحرر».';
         scanStatus.className = 'screenshot-status warning';
       }
     } catch (error) {
@@ -632,12 +682,16 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
     }
   }
 
-  // Render 8x8 Mini Interactive Board with click-to-edit
+  // Render 8x8 Mini Interactive Board with click-to-edit respecting boardPerspective
+  // (whoever is at the bottom ALWAYS attacks upward).
   function renderMiniBoardFromGrid() {
     if (!miniBoard) return;
     miniBoard.innerHTML = '';
-    for (let r = 0; r < 8; r++) {
-      for (let c = 0; c < 8; c++) {
+    const isFlipped = boardPerspective === 'b';
+    for (let vr = 0; vr < 8; vr++) {
+      for (let vc = 0; vc < 8; vc++) {
+        const r = isFlipped ? 7 - vr : vr;
+        const c = isFlipped ? 7 - vc : vc;
         const sq = document.createElement('div');
         const isDark = (r + c) % 2 === 1;
         sq.className = `mini-sq ${isDark ? 'dark' : 'light'}`;
@@ -648,16 +702,16 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
         const squareName = `${file}${rank}`;
         sq.title = squareName;
 
-        // Rank number on leftmost column
-        if (c === 0) {
+        // Rank number on leftmost visible column
+        if (vc === 0) {
           const rLabel = document.createElement('span');
           rLabel.className = 'mini-rank-label';
           rLabel.textContent = rank;
           sq.appendChild(rLabel);
         }
 
-        // File letter on bottom rank
-        if (r === 7) {
+        // File letter on bottom visible rank
+        if (vr === 7) {
           const fLabel = document.createElement('span');
           fLabel.className = 'mini-file-label';
           fLabel.textContent = file;
@@ -716,6 +770,7 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
   }
 
   buildBrushBar();
+  syncOrientationBadge();
   syncTurnUi();
 
   // Initial render

@@ -104,7 +104,7 @@
         <div id="editor-bar" class="editor-bar" hidden>
           <div class="editor-header-line">
             <span class="editor-title">🧩 تعديل الرقعة ووضع القطع</span>
-            <span class="editor-subtext">اختر قطعة ثم انقر على المربع، أو اسحبها. الزر الأيمن يحذف القطعة.</span>
+            <span id="editor-orientation-note" class="orientation-pill">⬆️ الهجوم للأعلى: الأبيض بالأسفل</span>
           </div>
           <div class="editor-pieces-container">
             <div class="editor-palette-group">
@@ -468,18 +468,22 @@
               <div class="screenshot-img-wrap">
                 <div class="screenshot-image-stage">
                   <img id="screenshot-img-preview" alt="معاينة السكرين شوت" draggable="false" />
+                  <div id="screenshot-detected-box" class="screenshot-detected-box" hidden></div>
                   <div id="screenshot-crop-overlay" class="screenshot-crop-overlay" hidden></div>
                 </div>
               </div>
               <div class="screenshot-crop-help">
-                <span>✂️ اسحب بالماوس حول الرقعة المربعة لإعادة قراءتها بدقة.</span>
+                <span>✂️ إذا كان الإطار الأخضر غير مطابق، اسحب مربعاً حول الرقعة لإعادة القراءة بدقة.</span>
                 <button id="screenshot-rescan-original" class="btn-subtle-tool" type="button">إعادة فحص الصورة الأصلية ↻</button>
               </div>
             </div>
 
             <!-- Right: Detected Board -->
             <div class="screenshot-board-col">
-              <span class="col-title">الرقعة المستخرجة (انقر لتعديل أي مربع)</span>
+              <div class="col-title-row">
+                <span class="col-title">الرقعة المستخرجة (انقر لتعديل أي مربع)</span>
+                <span id="screenshot-orientation-badge" class="orientation-pill">⬆️ الهجوم للأعلى: الأبيض بالأسفل</span>
+              </div>
               <div class="mini-board-wrap">
                 <div id="screenshot-mini-board" class="screenshot-mini-board" aria-label="الرقعة المستخرجة"></div>
               </div>
@@ -490,7 +494,7 @@
                 <div id="screenshot-brush-black" class="editor-pieces-row"></div>
               </div>
               <div class="board-transform-toolbar">
-                <button id="btn-rotate-180" class="btn-subtle-tool" type="button" title="تدوير الرقعة 180 درجة (للتصوير من جهة الأسود)">↻ تدوير 180°</button>
+                <button id="btn-rotate-180" class="btn-subtle-tool" type="button" title="تبديل اتجاه الهجوم 180° (الأبيض أو الأسود بالأسفل)">⇅ عكس اتجاه الهجوم (180°)</button>
                 <button id="btn-swap-colors" class="btn-subtle-tool" type="button" title="تبديل ألوان القطع">⇄ عكس الألوان</button>
                 <button id="btn-open-in-editor" class="btn-subtle-tool" type="button" title="نقل القطع إلى محرر الرقعة الكامل">🧩 فتح في المحرر</button>
               </div>
