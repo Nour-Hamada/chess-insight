@@ -8,6 +8,7 @@ import { ManualSession, positionSummary } from './manual.js';
 import { RecordingSession, RecordingHistory } from './recording.js';
 import { ChessSoundPlayer, moveSoundKind } from './sound.js';
 import { initScreenshotFeature } from './screenshot.js';
+import { explainPlayedMove, explainCurrentPosition, isWeakCategory } from './coach.js';
 
 const START_FEN = new Chess().fen();
 const DEMO = `[Event "Chess Insight Demo"]
@@ -77,6 +78,8 @@ let previousTab = 'review';
 const manualEvalCache = new Map();
 const manualFenEvalCache = new Map();
 let currentHint = null; // { fen, uci, from, to, san, cpText }
+let linePreview = null; // { line, stepIndex, playing, timer, returnMode, returnCursor, isWeakReturn }
+let gameReviewSummary = '';
 let lastRenderedPosition = 0;
 let soundEnabled = true;
 try { soundEnabled = localStorage.getItem('chess-insight-sound') !== 'off'; } catch {}
@@ -155,6 +158,9 @@ function resetResults() {
   }
   byId('chart-wrap').innerHTML = '<div class="chart-empty"><span>↗</span> سيظهر المنحنى بعد التحليل</div>';
   byId('coach-bubble').textContent = 'المباراة جاهزة للعرض. اضغط على «ابدأ التحليل» وسنستعرض دقة النقلات وتصنيفاتها بالكامل.';
+  gameReviewSummary = '';
+  const reviewLines = byId('review-coach-lines');
+  if (reviewLines) { reviewLines.replaceChildren(); reviewLines.hidden = true; }
   const hintBanner = byId('hint-banner');
   if (hintBanner) {
     hintBanner.hidden = true;
@@ -165,6 +171,7 @@ function resetResults() {
 }
 
 function loadGame(pgn, { userLoaded = true } = {}) {
+  if (linePreview) exitLinePreview({ goToReturn: false, skipRender: true });
   if (manualMode) leaveManualMode();
   if (analysisRunning) cancelAnalysis();
   recordingMode = false; reviewingRecording = false;
@@ -624,6 +631,7 @@ function updateEditorPaletteUI() {
 }
 
 function openBoardEditor(clear = false, customFen = null, perspective = null) {
+  if (linePreview) exitLinePreview({ goToReturn: false, skipRender: true });
   const wasManual = manualMode && !recordingMode;
   const currentFen = customFen
     || (wasManual && manualSession ? manualSession.fen : (game ? game.fens[position] : START_FEN));
@@ -936,6 +944,7 @@ function enterManualMode(fresh = false) {
 }
 
 function leaveManualMode() {
+  if (linePreview) exitLinePreview({ goToReturn: false, skipRender: true });
   if (recordingMode) saveRecording();
   recordingMode = false; reviewingRecording = false;
   manualMode = false;
@@ -991,6 +1000,315 @@ function renderManualSummary() {
   byId('manual-move-input').disabled = terminal;
   byId('manual-move-form').querySelector('button').disabled = terminal;
   byId('hint-btn').disabled = terminal || resettingBoard;
+  renderManualCoach();
+}
+
+/* =========================================================
+   INTERACTIVE COACH EXPLANATIONS & CLICKABLE PROOF LINES
+   ========================================================= */
+function stopLinePreviewTimer() {
+  if (!linePreview) return;
+  if (linePreview.timer) {
+    clearTimeout(linePreview.timer);
+    linePreview.timer = null;
+  }
+  linePreview.playing = false;
+}
+
+function exitLinePreview({ goToReturn = false, skipRender = false } = {}) {
+  if (!linePreview) return;
+  const prev = linePreview;
+  stopLinePreviewTimer();
+  linePreview = null;
+  const banner = byId('preview-banner');
+  if (banner) banner.hidden = true;
+  if (skipRender) return;
+  if (goToReturn) {
+    if (prev.returnMode === 'manual' && manualMode && manualSession) {
+      if (manualSession.cursor !== prev.returnCursor) {
+        navigateManual(prev.returnCursor);
+        status(prev.isWeakReturn
+          ? 'تمت العودة إلى الوضعية الأصلية قبل النقلة الضعيفة — جرّب النقلة الأفضل الآن.'
+          : 'تمت العودة إلى الوضعية الأصلية.', 'info');
+        return;
+      }
+      renderBoard();
+      renderMoves();
+      renderManualCoach();
+      status('تمت العودة إلى الوضعية الأصلية.', 'info');
+      return;
+    }
+    if (prev.returnMode === 'review' && !manualMode && game) {
+      position = clamp(prev.returnCursor, 0, game.moves.length);
+      currentHint = null;
+      renderBoard();
+      updateActiveMove();
+      renderChart();
+      status(prev.isWeakReturn
+        ? 'تمت العودة إلى ما قبل النقلة الضعيفة.'
+        : 'تمت العودة إلى الوضعية الأصلية.', 'info');
+      return;
+    }
+  }
+  renderBoard();
+  if (manualMode) renderManualCoach();
+  else renderReviewCoach();
+}
+
+function scheduleNextPreviewStep() {
+  if (!linePreview || !linePreview.playing) return;
+  if (linePreview.stepIndex >= linePreview.line.steps.length) {
+    linePreview.playing = false;
+    renderPreviewBanner();
+    return;
+  }
+  linePreview.timer = setTimeout(() => {
+    if (!linePreview || !linePreview.playing) return;
+    linePreview.timer = null;
+    linePreview.stepIndex = Math.min(linePreview.line.steps.length, linePreview.stepIndex + 1);
+    const step = linePreview.line.steps[linePreview.stepIndex - 1];
+    if (step) playMoveSound(step, step.isCheckmate, true);
+    renderBoard();
+    renderPreviewBanner();
+    if (manualMode) renderManualCoach();
+    else renderReviewCoach();
+    if (linePreview.stepIndex < linePreview.line.steps.length) {
+      scheduleNextPreviewStep();
+    } else {
+      linePreview.playing = false;
+      renderPreviewBanner();
+    }
+  }, 820);
+}
+
+function startLinePreview(line, { returnCursor, isWeakReturn = false, startStep = 1, autoPlay = true } = {}) {
+  if (!line?.steps?.length) return;
+  if (linePreview) stopLinePreviewTimer();
+  const clampedStart = clamp(startStep, 0, line.steps.length);
+  linePreview = {
+    line,
+    stepIndex: clampedStart,
+    playing: autoPlay && clampedStart < line.steps.length,
+    timer: null,
+    returnMode: manualMode ? 'manual' : 'review',
+    returnCursor,
+    isWeakReturn: Boolean(isWeakReturn),
+  };
+  const step = clampedStart > 0 ? line.steps[clampedStart - 1] : null;
+  if (step) playMoveSound(step, step.isCheckmate, true);
+  renderBoard();
+  renderPreviewBanner();
+  if (manualMode) renderManualCoach();
+  else renderReviewCoach();
+  if (linePreview.playing) scheduleNextPreviewStep();
+}
+
+function stepLinePreview(delta) {
+  if (!linePreview) return;
+  stopLinePreviewTimer();
+  const next = clamp(linePreview.stepIndex + delta, 0, linePreview.line.steps.length);
+  if (next === linePreview.stepIndex) { renderPreviewBanner(); return; }
+  const forward = next > linePreview.stepIndex;
+  linePreview.stepIndex = next;
+  if (next > 0) {
+    const step = linePreview.line.steps[next - 1];
+    playMoveSound(step, step.isCheckmate, forward);
+  }
+  renderBoard();
+  renderPreviewBanner();
+  if (manualMode) renderManualCoach();
+  else renderReviewCoach();
+}
+
+function renderPreviewBanner() {
+  const banner = byId('preview-banner');
+  if (!banner) return;
+  if (!linePreview) {
+    banner.hidden = true;
+    return;
+  }
+  banner.hidden = false;
+  const { line, stepIndex, playing, isWeakReturn } = linePreview;
+  const total = line.steps.length;
+  const activeStep = stepIndex > 0 ? line.steps[stepIndex - 1] : null;
+  const modeLabel = line.kind === 'best' ? 'عرض البديل الأفضل' : 'إثبات اللاين المتوقع';
+  const stepDesc = activeStep
+    ? `${modeLabel} · خطوة ${stepIndex} من ${total}: ${ltr(activeStep.san)}`
+    : `${modeLabel} · بداية اللاين (0 من ${total})`;
+  byId('preview-banner-text').innerHTML = `🎬 ${stepDesc}`;
+  byId('preview-prev-btn').disabled = stepIndex <= 0;
+  byId('preview-next-btn').disabled = stepIndex >= total;
+  byId('preview-play-btn').textContent = playing ? '⏸' : '▶';
+  byId('preview-return-btn').textContent = isWeakReturn
+    ? '↩ العودة للوضعية الأصلية (قبل النقلة الضعيفة)'
+    : '↩ العودة للوضعية الأصلية';
+}
+
+function renderCoachLines(container, explanation, { returnCursor }) {
+  if (!container) return;
+  container.replaceChildren();
+  const lines = [explanation?.refutationLine, explanation?.bestLine].filter(Boolean);
+  if (!lines.length) {
+    container.hidden = true;
+    return;
+  }
+  container.hidden = false;
+
+  for (const line of lines) {
+    const card = document.createElement('div');
+    card.className = `coach-line-card is-${line.kind}`;
+    const isThisPreview = Boolean(linePreview && linePreview.line.startFen === line.startFen && linePreview.line.text === line.text);
+    if (isThisPreview) card.classList.add('is-playing');
+
+    const linkBtn = document.createElement('button');
+    linkBtn.type = 'button';
+    linkBtn.className = 'coach-line-link';
+    linkBtn.innerHTML = `<span class="coach-line-play-icon" aria-hidden="true">${isThisPreview && linePreview.playing ? '⏸' : '▶'}</span><span class="coach-line-label">${escapeHtml(line.buttonLabel)}</span>`;
+    linkBtn.addEventListener('click', () => {
+      if (isThisPreview && linePreview.playing) {
+        stopLinePreviewTimer();
+        renderPreviewBanner();
+        if (manualMode) renderManualCoach();
+        else renderReviewCoach();
+      } else {
+        startLinePreview(line, {
+          returnCursor,
+          isWeakReturn: explanation.isWeak,
+          startStep: 1,
+          autoPlay: true,
+        });
+      }
+    });
+
+    const movesRow = document.createElement('div');
+    movesRow.className = 'coach-line-moves';
+    movesRow.dir = 'ltr';
+    line.steps.forEach((step, idx) => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'coach-pv-chip';
+      if (isThisPreview && linePreview.stepIndex === idx + 1) chip.classList.add('is-active');
+      const prefix = step.color === 'w' ? `${step.moveNumber}. ` : (idx === 0 ? `${step.moveNumber}... ` : '');
+      chip.textContent = `${prefix}${step.san}`;
+      chip.title = `انتقل إلى الخطوة ${idx + 1}: ${step.san}`;
+      chip.addEventListener('click', () => {
+        startLinePreview(line, {
+          returnCursor,
+          isWeakReturn: explanation.isWeak,
+          startStep: idx + 1,
+          autoPlay: false,
+        });
+      });
+      movesRow.appendChild(chip);
+    });
+
+    card.append(linkBtn, movesRow);
+    container.appendChild(card);
+  }
+}
+
+function renderManualCoach() {
+  const card = byId('manual-coach-card');
+  if (!card) return;
+  if (!manualMode || recordingMode || !manualSession) {
+    card.hidden = true;
+    return;
+  }
+
+  let explanation = null;
+  const cursor = manualSession.cursor;
+  if (cursor > 0) {
+    const lm = manualSession.lastMove;
+    if (lm?.category) {
+      explanation = explainPlayedMove({
+        move: lm,
+        category: lm.category,
+        accuracy: lm.accuracy,
+        bestEval: lm.bestEval || lm.prevEval || null,
+        afterEval: lm.afterEval || manualEvaluation || null,
+      });
+    }
+  } else if (manualEvaluation) {
+    explanation = explainCurrentPosition({ fen: manualSession.fen, evaluation: manualEvaluation });
+  }
+
+  if (!explanation) {
+    card.hidden = true;
+    return;
+  }
+
+  card.hidden = false;
+  card.dataset.tone = explanation.isWeak ? 'weak' : 'good';
+
+  const head = byId('manual-coach-head');
+  const badgeStyle = `background:${explanation.badge.color}`;
+  head.innerHTML = `
+    <span class="coach-explain-badge" style="${badgeStyle}">${escapeHtml(explanation.badge.icon)}</span>
+    <strong class="coach-explain-title">${escapeHtml(explanation.headline)}</strong>
+    ${explanation.evalShift ? `<span class="coach-eval-shift">${escapeHtml(explanation.evalShift)}</span>` : ''}`;
+
+  byId('manual-coach-reason').textContent = explanation.reason;
+
+  const returnCursor = explanation.isWeak ? Math.max(0, cursor - 1) : cursor;
+  renderCoachLines(byId('manual-coach-lines'), explanation, { returnCursor });
+
+  const returnBtn = byId('manual-coach-return-btn');
+  if (returnBtn) {
+    const showReturn = Boolean(linePreview || (explanation.isWeak && cursor > 0));
+    returnBtn.hidden = !showReturn;
+    returnBtn.textContent = (linePreview?.isWeakReturn || explanation.isWeak)
+      ? '↩ العودة للوضعية الأصلية (قبل النقلة الضعيفة)'
+      : '↩ العودة للوضعية الأصلية';
+    returnBtn.onclick = () => {
+      if (linePreview) {
+        exitLinePreview({ goToReturn: true });
+      } else if (explanation.isWeak && cursor > 0) {
+        navigateManual(cursor - 1);
+        status('تمت العودة إلى ما قبل النقلة الضعيفة — جرّب النقلة الأفضل الآن.', 'info');
+      }
+    };
+  }
+}
+
+function renderReviewCoach() {
+  const bubble = byId('coach-bubble');
+  const linesBox = byId('review-coach-lines');
+  if (!bubble || !linesBox || manualMode) return;
+  if (!analyses || !game) {
+    linesBox.hidden = true;
+    linesBox.replaceChildren();
+    return;
+  }
+  if (position === 0) {
+    if (gameReviewSummary) bubble.textContent = gameReviewSummary;
+    linesBox.hidden = true;
+    linesBox.replaceChildren();
+    return;
+  }
+  const m = game.moves[position - 1];
+  const mInfo = analyses.moves[position - 1];
+  if (!m || !mInfo) return;
+  const explanation = explainPlayedMove({
+    move: m,
+    category: mInfo.category,
+    accuracy: mInfo.accuracy,
+    bestEval: analyses.evals?.[position - 1] || null,
+    afterEval: analyses.evals?.[position] || null,
+  });
+  if (!explanation) return;
+  bubble.innerHTML = `<strong>${escapeHtml(explanation.headline)}</strong><br>${escapeHtml(explanation.reason)}${explanation.evalShift ? `<div class="coach-bubble-shift">${escapeHtml(explanation.evalShift)}</div>` : ''}`;
+  const returnCursor = explanation.isWeak ? Math.max(0, position - 1) : position;
+  renderCoachLines(linesBox, explanation, { returnCursor });
+  if (linePreview) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-secondary coach-return-btn';
+    btn.textContent = linePreview.isWeakReturn
+      ? '↩ العودة للوضعية الأصلية (قبل النقلة الضعيفة)'
+      : '↩ العودة للوضعية الأصلية';
+    btn.addEventListener('click', () => exitLinePreview({ goToReturn: true }));
+    linesBox.appendChild(btn);
+  }
 }
 
 function requestManualEvaluation() {
@@ -1034,6 +1352,8 @@ async function evaluateManualPosition() {
     // Classify the last manual move accurately using before-vs-after evaluation
     if (manualSession?.lastMove) {
       const lm = manualSession.lastMove;
+      lm.afterEval = result;
+      if (!lm.bestEval && lm.prevEval) lm.bestEval = lm.prevEval;
       if (!lm.category) {
         const uci = toUci(lm);
         if (isBookMove(lm.before, uci)) {
@@ -1056,6 +1376,7 @@ async function evaluateManualPosition() {
           }
           if (!manualMode || version !== manualEvalVersion) return;
           if (best) {
+            lm.bestEval = best;
             const played = { cpWhite: result.cpWhite };
             const second = best.lines?.find(line => line.best !== best.best) || null;
             const classification = classifyMove({ move: lm, best, played, second });
@@ -1089,6 +1410,7 @@ async function evaluateManualPosition() {
 
 function playManualMove(input) {
   if (!manualMode) return;
+  if (linePreview) exitLinePreview({ goToReturn: false, skipRender: true });
   try {
     const prevEval = manualEvaluation;
     const move = manualSession.play(input);
@@ -1125,6 +1447,7 @@ function playManualMove(input) {
 }
 
 function navigateManual(cursor) {
+  if (linePreview) exitLinePreview({ goToReturn: false, skipRender: true });
   if (manualSession.cursor === cursor) return;
   const before = manualSession.cursor;
   manualSession.jump(cursor);
@@ -1290,30 +1613,41 @@ function renderBoard() {
     return;
   }
 
-  if (!manualMode && position !== lastRenderedPosition) {
+  if (!manualMode && !linePreview && position !== lastRenderedPosition) {
     const soundedMove = game?.moves[Math.max(position, lastRenderedPosition) - 1];
     const ended = position === game?.moves.length && ['1-0', '0-1', '1/2-1/2'].includes(game.headers.Result);
     playMoveSound(soundedMove, ended, position > lastRenderedPosition);
     lastRenderedPosition = position;
   }
-  const focusedSquare = manualMode ? document.activeElement?.closest('.square')?.dataset.square : null;
+  document.body.classList.toggle('preview-active', Boolean(linePreview));
+  const focusedSquare = manualMode && !linePreview ? document.activeElement?.closest('.square')?.dataset.square : null;
   grid.replaceChildren();
-  const currentFen = manualMode ? manualSession.fen : (game ? game.fens[position] : START_FEN);
+
+  const isPreview = Boolean(linePreview);
+  const previewStep = isPreview && linePreview.stepIndex > 0 ? linePreview.line.steps[linePreview.stepIndex - 1] : null;
+  const previewNextStep = isPreview && linePreview.stepIndex < linePreview.line.steps.length ? linePreview.line.steps[linePreview.stepIndex] : null;
+  const currentFen = isPreview
+    ? (previewStep ? previewStep.fenAfter : linePreview.line.startFen)
+    : (manualMode ? manualSession.fen : (game ? game.fens[position] : START_FEN));
   grid.dataset.fen = currentFen;
   grid.dataset.orientation = flipped ? 'black' : 'white';
   const displayedPosition = manualMode ? manualSession.cursor : position;
   const displayedMoves = manualMode ? manualSession.moves : (game?.moves || []);
   let manualBoard = null;
-  if (manualMode && manualSession) { try { manualBoard = manualSession.board(); } catch (e) { console.warn(e); } }
-  const legalTargets = manualMode && selectedSquare && manualSession ? (() => { try { return manualSession.legalMoves(selectedSquare) || []; } catch { return []; } })() : [];
-  const info = !manualMode && position > 0 ? analyses?.moves[position - 1] : null;
+  if (!isPreview && manualMode && manualSession) { try { manualBoard = manualSession.board(); } catch (e) { console.warn(e); } }
+  const legalTargets = !isPreview && manualMode && selectedSquare && manualSession ? (() => { try { return manualSession.legalMoves(selectedSquare) || []; } catch { return []; } })() : [];
+  const info = !isPreview && !manualMode && position > 0 ? analyses?.moves[position - 1] : null;
   const alternative = info?.best && info.best !== info.uci && /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(info.best) ? info.best : null;
-  const hint = currentHint?.fen === currentFen ? currentHint : null;
+  const hint = !isPreview && currentHint?.fen === currentFen ? currentHint : null;
   const fen = currentFen;
-  const last = manualMode ? manualSession.lastMove : (game && position > 0 ? game.moves[position - 1] : null);
+  const last = isPreview
+    ? previewStep
+    : (manualMode ? manualSession.lastMove : (game && position > 0 ? game.moves[position - 1] : null));
   // Keep the played position visible. The arrow shows the alternative's original
   // source and destination without moving a piece or rewinding the board.
-  const arrow = hint || (alternative ? { from: alternative.slice(0, 2), to: alternative.slice(2, 4) } : null);
+  const arrow = isPreview
+    ? (previewNextStep ? { from: previewNextStep.from, to: previewNextStep.to } : (previewStep ? { from: previewStep.from, to: previewStep.to } : null))
+    : (hint || (alternative ? { from: alternative.slice(0, 2), to: alternative.slice(2, 4) } : null));
   const cells = boardCells(fen);
   const view = flipped ? [...cells].reverse() : cells;
 
@@ -1324,11 +1658,12 @@ function renderBoard() {
     const currentTurn = currentFen.split(' ')[1] || 'w';
     sq.setAttribute('role', 'button'); sq.tabIndex = 0;
     sq.setAttribute('aria-label', entry.square + (entry.piece ? ` ${entry.piece.color === 'w' ? 'أبيض' : 'أسود'}` : ' فارغ'));
-    if (manualMode) {
+    if (manualMode && !isPreview) {
       if (selectedSquare === entry.square) sq.classList.add('manual-selected');
       if (legalTargets.some(move => move.to === entry.square)) sq.classList.add(entry.piece ? 'manual-capture-target' : 'manual-legal-target');
     }
     sq.addEventListener('click', () => {
+      if (isPreview) return;
       if (!manualMode) {
         if (entry.piece && entry.piece.color === currentTurn) {
           enterManualMode(false);
@@ -1339,6 +1674,7 @@ function renderBoard() {
       }
     });
     sq.addEventListener('keydown', event => {
+      if (isPreview) return;
       if (['Enter', ' '].includes(event.key)) {
         event.preventDefault(); event.stopPropagation();
         if (!manualMode) {
@@ -1354,6 +1690,7 @@ function renderBoard() {
     sq.addEventListener('dragover', event => event.preventDefault());
     sq.addEventListener('drop', event => {
       event.preventDefault(); manualDragTime = Date.now();
+      if (isPreview) return;
       const from = event.dataTransfer.getData('text/plain');
       if (/^[a-h][1-8]$/.test(from)) {
         if (!manualMode) enterManualMode(false);
@@ -1398,9 +1735,9 @@ function renderBoard() {
         pieceWrap.className = 'piece-svg-wrap';
         pieceWrap.dataset.piece = entry.piece.color + entry.piece.type;
         pieceWrap.innerHTML = svgCode;
-        const isTurnPiece = manualMode && manualBoard
+        const isTurnPiece = !isPreview && (manualMode && manualBoard
           ? (entry.piece.color === manualBoard.turn?.() && !manualBoard.isGameOver?.() && (!recordingMode || recordingSession.canPlay))
-          : (entry.piece.color === currentTurn);
+          : (entry.piece.color === currentTurn));
         if (isTurnPiece) {
           pieceWrap.draggable = true;
           pieceWrap.addEventListener('dragstart', event => {
@@ -1416,7 +1753,7 @@ function renderBoard() {
     }
 
     // Move classification badge on the target square of the last move (Chess.com style)
-    const activeMove = manualMode ? manualSession?.lastMove : (analyses && position > 0 ? analyses.moves[position - 1] : null);
+    const activeMove = isPreview ? null : (manualMode ? manualSession?.lastMove : (analyses && position > 0 ? analyses.moves[position - 1] : null));
     if (last && last.to === entry.square && activeMove && activeMove.category) {
       const catMeta = LABELS.find(x => x[0] === activeMove.category);
       const svgIcon = getMoveBadgeSvg(activeMove.category);
@@ -1479,15 +1816,18 @@ function renderBoard() {
     }
   }
 
-  byId('first-btn').disabled = displayedPosition === 0;
-  byId('prev-btn').disabled = displayedPosition === 0;
-  byId('next-btn').disabled = displayedPosition === displayedMoves.length;
-  byId('last-btn').disabled = displayedPosition === displayedMoves.length;
-  byId('hint-btn').disabled = isTerminalPosition || resettingBoard || recordingMode || analysisRunning || hintRunning;
+  byId('first-btn').disabled = isPreview ? linePreview.stepIndex <= 0 : displayedPosition === 0;
+  byId('prev-btn').disabled = isPreview ? linePreview.stepIndex <= 0 : displayedPosition === 0;
+  byId('next-btn').disabled = isPreview ? linePreview.stepIndex >= linePreview.line.steps.length : displayedPosition === displayedMoves.length;
+  byId('last-btn').disabled = isPreview ? linePreview.stepIndex >= linePreview.line.steps.length : displayedPosition === displayedMoves.length;
+  byId('hint-btn').disabled = isPreview || isTerminalPosition || resettingBoard || recordingMode || analysisRunning || hintRunning;
   if (manualMode) {
     if (!manualEvaluation && !matedResult) byId('eval-bar-score').textContent = '…';
     renderManualSummary();
+  } else {
+    renderReviewCoach();
   }
+  renderPreviewBanner();
 }
 
 function renderMoves() {
@@ -1972,9 +2312,10 @@ function displayResults() {
   const alertCount = (analyses.counts.w.blunder || 0) + (analyses.counts.b.blunder || 0) +
                      (analyses.counts.w.mistake || 0) + (analyses.counts.b.mistake || 0);
 
-  byId('coach-bubble').textContent = lead < 2
+  gameReviewSummary = lead < 2
     ? 'مباراة متقاربة جداً في الدقة! تصفّح النقلات الملوّنة لتعرف أين تحولت الأفضلية في اللحظات الحاسمة.'
     : `كانت دقة ${winner} أعلى بفارق ${lead.toFixed(1)} نقطة مئوية. ${alertCount ? `وجدنا ${alertCount} خطأ أو هفوة تستحق المراجعة.` : 'لم تظهر أخطاء أو هفوات فادحة.'} انقر على أي نقلة لمعرفة التفاصيل.`;
+  byId('coach-bubble').textContent = gameReviewSummary;
 
   renderAll();
 }
@@ -2199,6 +2540,7 @@ byId('pgn-file').addEventListener('change', handleFileInput);
 byId('pgn-modal-file').addEventListener('change', handleFileInput);
 
 async function resetBoardToStart() {
+  if (linePreview) exitLinePreview({ goToReturn: false, skipRender: true });
   const homeRun = ++runId;
   resettingBoard = true;
   abortRequested = true;
@@ -2345,7 +2687,28 @@ byId('sound-toggle').addEventListener('click', () => {
 updateSoundControl();
 
 
+// Preview proof-line controls
+byId('preview-prev-btn')?.addEventListener('click', () => stepLinePreview(-1));
+byId('preview-next-btn')?.addEventListener('click', () => stepLinePreview(1));
+byId('preview-play-btn')?.addEventListener('click', () => {
+  if (!linePreview) return;
+  if (linePreview.playing) {
+    stopLinePreviewTimer();
+    renderPreviewBanner();
+    if (manualMode) renderManualCoach();
+    else renderReviewCoach();
+  } else {
+    if (linePreview.stepIndex >= linePreview.line.steps.length) linePreview.stepIndex = 0;
+    linePreview.playing = true;
+    renderBoard();
+    renderPreviewBanner();
+    scheduleNextPreviewStep();
+  }
+});
+byId('preview-return-btn')?.addEventListener('click', () => exitLinePreview({ goToReturn: true }));
+
 byId('first-btn').addEventListener('click', () => {
+  if (linePreview) { stepLinePreview(-linePreview.stepIndex); return; }
   if (manualMode) { navigateManual(0); return; }
   position = 0;
   currentHint = null;
@@ -2355,6 +2718,7 @@ byId('first-btn').addEventListener('click', () => {
 });
 
 byId('prev-btn').addEventListener('click', () => {
+  if (linePreview) { stepLinePreview(-1); return; }
   if (manualMode) { navigateManual(manualSession.cursor - 1); return; }
   position = Math.max(0, position - 1);
   currentHint = null;
@@ -2364,6 +2728,7 @@ byId('prev-btn').addEventListener('click', () => {
 });
 
 byId('next-btn').addEventListener('click', () => {
+  if (linePreview) { stepLinePreview(1); return; }
   if (manualMode) { navigateManual(manualSession.cursor + 1); return; }
   position = Math.min(game?.moves.length || 0, position + 1);
   currentHint = null;
@@ -2373,6 +2738,7 @@ byId('next-btn').addEventListener('click', () => {
 });
 
 byId('last-btn').addEventListener('click', () => {
+  if (linePreview) { stepLinePreview(linePreview.line.steps.length - linePreview.stepIndex); return; }
   if (manualMode) { navigateManual(manualSession.moves.length); return; }
   position = game?.moves.length || 0;
   currentHint = null;
@@ -2390,6 +2756,16 @@ byId('flip-btn').addEventListener('click', () => {
 // Keyboard Navigation - Intercepts Arrow Keys to Prevent Window Scroll
 window.addEventListener('keydown', e => {
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+  if (linePreview) {
+    if (e.key === 'Escape') { e.preventDefault(); exitLinePreview({ goToReturn: true }); return; }
+    if (['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+      e.preventDefault(); e.stopPropagation();
+      if (e.key === 'Home') stepLinePreview(-linePreview.stepIndex);
+      else if (e.key === 'End') stepLinePreview(linePreview.line.steps.length - linePreview.stepIndex);
+      else stepLinePreview(['ArrowRight', 'ArrowDown'].includes(e.key) ? 1 : -1);
+      return;
+    }
+  }
   if (manualMode) {
     if (e.key === 'Escape') { selectedSquare = null; renderBoard(); return; }
     if (['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
@@ -2548,6 +2924,7 @@ function ensureKingsInFen(fen) {
 function applyPositionFromScreenshot(fen, _blob = null, perspective = null) {
   try {
     if (analysisRunning || hintRunning) return;
+    if (linePreview) exitLinePreview({ goToReturn: false, skipRender: true });
     const validation = validateFenPosition(fen);
     const safeFen = validation.ok ? validation.fen : ensureKingsInFen(fen);
     const session = new ManualSession(safeFen);
