@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#111419" />
   <meta name="description" content="حلّل مباراة الشطرنج مجاناً باستخدام Stockfish 19 داخل متصفحك بدون خوادم. تقييم كل نقلة، الدقة، ومنحنى الأفضلية." />
-  <title>Chess Insight v2.1 — تسجيل وتحليل مباريات الشطرنج</title>
-  <script type="module" crossorigin src="./assets/index-DyLyCfcB.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-DzkbiO7P.css">
+  <title>Chess Insight v2.2 — مدرب الشطرنج والتحليل الذكي</title>
+  <script type="module" crossorigin src="./assets/index-DB0ZICbQ.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-BwPIqpxS.css">
 </head>
 <body>
   <div class="app-layout">
@@ -16,7 +16,7 @@
       <button id="home-btn" class="header-brand" type="button" aria-label="Chess Insight — العودة إلى البداية" title="العودة إلى رقعة البداية">
         <div class="logo-mark" aria-hidden="true">♞</div>
         <div class="logo-text">
-          <strong>CHESS<span class="logo-accent">INSIGHT <span class="app-version">v2.1</span></span></strong>
+          <strong>CHESS<span class="logo-accent">INSIGHT <span class="app-version">v2.2</span></span></strong>
           <span class="logo-sub">استوديو تحليل المباريات</span>
         </div>
       </button>
@@ -177,6 +177,19 @@
         <!-- Current Move Banner & Best Move Highlight -->
         <div id="move-description" class="move-status-banner">بداية المباراة</div>
         <div id="hint-banner" class="hint-status-banner" hidden></div>
+        <div id="preview-banner" class="preview-line-banner" hidden>
+          <div class="preview-banner-top">
+            <span id="preview-banner-text" class="preview-banner-text"></span>
+            <div class="preview-step-controls" dir="ltr">
+              <button id="preview-prev-btn" class="icon-nav-btn preview-step-btn" type="button" title="الخطوة السابقة" aria-label="الخطوة السابقة">◀</button>
+              <button id="preview-play-btn" class="icon-nav-btn preview-step-btn" type="button" title="تشغيل / إيقاف" aria-label="تشغيل أو إيقاف">⏸</button>
+              <button id="preview-next-btn" class="icon-nav-btn preview-step-btn" type="button" title="الخطوة التالية" aria-label="الخطوة التالية">▶</button>
+            </div>
+          </div>
+          <button id="preview-return-btn" class="btn btn-primary preview-return-btn" type="button">
+            ↩ العودة للوضعية الأصلية
+          </button>
+        </div>
       </section>
 
       <!-- Sidebar Column (Moves List + Review) -->
@@ -218,6 +231,14 @@
             <div class="manual-eval-line"><strong id="manual-leader">جارٍ تقييم الوضعية…</strong><b id="manual-score" dir="ltr">…</b></div>
             <p id="manual-turn">دور الأبيض</p>
             <small>التقييم الرقمي من منظور الأبيض؛ الموجب للأبيض والسالب للأسود.</small>
+          </div>
+          <div id="manual-coach-card" class="coach-explain-card" aria-live="polite" hidden>
+            <div id="manual-coach-head" class="coach-explain-head"></div>
+            <p id="manual-coach-reason" class="coach-explain-reason"></p>
+            <div id="manual-coach-lines" class="coach-lines-box"></div>
+            <button id="manual-coach-return-btn" class="btn btn-secondary coach-return-btn" type="button" hidden>
+              ↩ العودة للوضعية الأصلية (قبل النقلة الضعيفة)
+            </button>
           </div>
           <div class="manual-actions">
             <button id="manual-new" class="btn btn-secondary" type="button">بداية جديدة</button>
@@ -292,6 +313,7 @@
                 اضغط على «ابدأ التحليل المجاني» وسيقوم Stockfish بفحص النقلات وتحديد الأخطاء وتصنيف الحركات بدقة.
               </div>
             </div>
+            <div id="review-coach-lines" class="coach-lines-box review-coach-lines" hidden></div>
 
             <div class="stats-section">
               <div class="stat-head">
