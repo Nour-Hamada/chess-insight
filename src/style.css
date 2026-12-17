@@ -3034,3 +3034,219 @@ html {
 .preview-active .chessboard {
   box-shadow: 0 0 0 2px rgba(145, 206, 86, 0.72), 0 8px 24px rgba(0, 0, 0, 0.45);
 }
+
+
+/* =========================================================
+   v2.3 / VISION 4.0: Editor Flip + Live Camera + 4-Corner Perspective
+   ========================================================= */
+.editor-flip-btn[aria-pressed="true"] {
+  background: rgba(129, 182, 76, 0.22);
+  border-color: #81b64c;
+  color: #e4f7cf;
+}
+
+.editor-camera-btn {
+  border-color: rgba(56, 189, 248, 0.42);
+  color: #bae6fd;
+}
+
+.editor-camera-btn:hover {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: #38bdf8;
+  color: #fff;
+}
+
+/* Live Camera Viewfinder */
+.camera-live-area {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+}
+
+.camera-live-area[hidden] {
+  display: none !important;
+}
+
+.camera-stage {
+  position: relative;
+  width: 100%;
+  max-width: 560px;
+  aspect-ratio: 4 / 3;
+  max-height: min(420px, 56vh);
+  background: #0a0c0e;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid rgba(129, 182, 76, 0.35);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+}
+
+.camera-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.camera-guide-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  padding: 14px;
+}
+
+.camera-guide-frame {
+  position: relative;
+  height: 78%;
+  aspect-ratio: 1 / 1;
+  max-width: 82%;
+  border: 2px solid rgba(129, 182, 76, 0.92);
+  border-radius: 4px;
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.42);
+}
+
+.camera-guide-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, rgba(163, 207, 115, 0.32) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(163, 207, 115, 0.32) 1px, transparent 1px);
+  background-size: 12.5% 12.5%;
+}
+
+.camera-corner {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border-color: #c5f28e;
+  border-style: solid;
+  border-width: 0;
+}
+
+.camera-corner.tl { top: -3px; left: -3px; border-top-width: 4px; border-left-width: 4px; border-radius: 3px 0 0 0; }
+.camera-corner.tr { top: -3px; right: -3px; border-top-width: 4px; border-right-width: 4px; border-radius: 0 3px 0 0; }
+.camera-corner.br { bottom: -3px; right: -3px; border-bottom-width: 4px; border-right-width: 4px; border-radius: 0 0 3px 0; }
+.camera-corner.bl { bottom: -3px; left: -3px; border-bottom-width: 4px; border-left-width: 4px; border-radius: 0 0 0 3px; }
+
+.camera-guide-tip {
+  position: absolute;
+  bottom: 8px;
+  margin: 0;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(11, 14, 17, 0.78);
+  color: #e4f7cf;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+  max-width: 92%;
+}
+
+.camera-controls-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.camera-snap-btn {
+  padding: 9px 20px;
+  font-size: 14px;
+  font-weight: 800;
+  background: #16a34a;
+  border-color: #16a34a;
+}
+
+.camera-snap-btn:hover {
+  background: #15803d;
+}
+
+.camera-live-error:empty {
+  display: none;
+}
+
+/* 4-Corner Perspective Adjustment Layer */
+.screenshot-quad-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 6;
+}
+
+.screenshot-quad-layer[hidden] {
+  display: none !important;
+}
+
+.screenshot-quad-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.quad-handle {
+  position: absolute;
+  width: 28px;
+  height: 28px;
+  margin: -14px 0 0 -14px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2.5px solid #ffffff;
+  background: #16a34a;
+  color: #ffffff;
+  font: 800 11px / 1 system-ui, sans-serif;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  pointer-events: auto;
+  touch-action: none;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.65), 0 0 0 3px rgba(22, 163, 74, 0.35);
+  transition: transform 0.12s ease, background 0.12s ease;
+  z-index: 8;
+}
+
+.quad-handle:hover,
+.quad-handle.dragging {
+  transform: scale(1.22);
+  background: #f59e0b;
+  cursor: grabbing;
+}
+
+.screenshot-crop-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-subtle-tool[aria-pressed="true"] {
+  background: rgba(129, 182, 76, 0.22);
+  border-color: #81b64c;
+  color: #e4f7cf;
+}
+
+.btn-apply-quad {
+  background: rgba(22, 163, 74, 0.24) !important;
+  border-color: #22c55e !important;
+  color: #dcfce7 !important;
+  font-weight: 700;
+}
+
+.btn-apply-quad:hover {
+  background: rgba(22, 163, 74, 0.42) !important;
+}
+
+.screenshot-footer-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}

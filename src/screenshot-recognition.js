@@ -1,5 +1,12 @@
 import { recognizeGrayscaleBoard } from './grayscale-board-recognition.js';
-// Local, confidence-aware screenshot recognition. No chess image is uploaded.
+import {
+  denoiseMoire,
+  detectBoardQuad,
+  flattenIllumination,
+  normalizeQuadOrder,
+  warpQuadGray,
+} from './camera-vision.js';
+// Local, confidence-aware screenshot & camera recognition (VISION 4.0). No chess image is uploaded.
 // ONNX model and WASM assets are served by Chess Insight, not third-party CDNs.
 const getStaticBase = () => new URL('.', document.baseURI).href;
 const LABELS = '1KQRBNPkqrbnp';
@@ -461,26 +468,89 @@ function normalizeCornersForImage(corners, gray) {
   };
 }
 
-export async function recognizeScreenshot(source, { cropped = false } = {}) {
+function boxToNormalizedQuad(box) {
+  if (!box) return null;
+  return [
+    { x: box.x0, y: box.y0 },
+    { x: box.x1, y: box.y0 },
+    { x: box.x1, y: box.y1 },
+    { x: box.x0, y: box.y1 },
+  ];
+}
+
+function normalizeQuadForImage(quadPx, gray) {
+  if (!quadPx || !gray) return null;
+  return quadPx.map(p => ({
+    x: Math.max(0, Math.min(1, p.x / gray.width)),
+    y: Math.max(0, Math.min(1, p.y / gray.height)),
+  }));
+}
+
+async function runOnWarpedBoard(runtime, warpedGray) {
+  let best = await runOnGray(runtime, warpedGray, { cropped: true });
+  if (!best?.reliable) {
+    const flat = flattenIllumination(denoiseMoire(warpedGray));
+    const flatCand = await runOnGray(runtime, flat, { cropped: true });
+    if (candidateScore(flatCand) > candidateScore(best)) best = flatCand;
+  }
+  if (!best?.reliable) {
+    const norm = normalizeContrast(warpedGray);
+    const normCand = await runOnGray(runtime, norm, { cropped: true });
+    if (candidateScore(normCand) > candidateScore(best)) best = normCand;
+  }
+  return best;
+}
+
+export async function recognizeScreenshot(source, { cropped = false, cameraPhoto = false, quad = null } = {}) {
   let grayscaleCandidate = null;
-  try {
-    const local = await recognizeGrayscaleBoard(source);
-    if (local && validatePlacement(local.placement).ok) {
-      const oriented = resolveBoardOrientation(local.placement);
-      grayscaleCandidate = { ...local, placement: oriented.placement, orientation: oriented.orientation };
-      if (local.reliable) return grayscaleCandidate;
-    }
-  } catch (error) { console.debug('Grayscale scanner not available:', error); }
+  if (!quad) {
+    try {
+      const local = await recognizeGrayscaleBoard(source);
+      if (local && validatePlacement(local.placement).ok) {
+        const oriented = resolveBoardOrientation(local.placement);
+        grayscaleCandidate = { ...local, placement: oriented.placement, orientation: oriented.orientation };
+        if (local.reliable) return grayscaleCandidate;
+      }
+    } catch (error) { console.debug('Grayscale scanner not available:', error); }
+  }
 
   const runtime = await getRuntime();
   const img = source instanceof File || source instanceof Blob ? await createImageBitmap(source) : source;
   try {
     const gray0 = bitmapToGray(img, 0);
+
+    // Explicit 4-corner perspective warp requested by user (for angled camera photos)
+    if (quad) {
+      const ordered = normalizeQuadOrder(quad);
+      if (ordered) {
+        const quadPx = ordered.map(p => ({ x: p.x * gray0.width, y: p.y * gray0.height }));
+        const warped = warpQuadGray(gray0, quadPx, 768);
+        if (warped) {
+          const bestWarped = await runOnWarpedBoard(runtime, warped);
+          if (bestWarped && bestWarped.placement) {
+            return {
+              placement: bestWarped.placement,
+              reliable: bestWarped.reliable,
+              reason: bestWarped.reason || (!bestWarped.reliable ? 'بعض القطع غير مؤكدة — عدّل الزوايا الأربع بدقة أو صحّح المربعات يدوياً.' : ''),
+              meanConfidence: bestWarped.meanConfidence,
+              minConfidence: bestWarped.minConfidence,
+              orientation: bestWarped.orientation,
+              detectedBox: null,
+              detectedQuad: ordered,
+              rotationApplied: 0,
+              method: 'onnx-perspective-warp',
+            };
+          }
+        }
+      }
+    }
+
     let best = await runOnGray(runtime, gray0, { cropped });
     let bestGray = gray0;
     let bestRotation = 0;
+    let bestQuadNorm = null;
 
-    // Pass 2: Contrast-normalized grayscale (rescues dim camera photos, glare & low-contrast themes)
+    // Pass 2: Contrast-normalized grayscale (rescues dim photos & low-contrast themes)
     if (!best?.reliable) {
       const normGray = normalizeContrast(gray0);
       const normCand = await runOnGray(runtime, normGray, { cropped });
@@ -490,15 +560,59 @@ export async function recognizeScreenshot(source, { cropped = false } = {}) {
       }
     }
 
-    // Pass 3: Rotation rescue (180° upside-down photo, then 90°/270° sideways camera shots)
+    // Pass 3: Camera illumination flattening + anti-moire smoothing (rescues phone photos of screens & physical boards)
+    if (!best?.reliable) {
+      const cameraGray = flattenIllumination(denoiseMoire(gray0));
+      const camCand = await runOnGray(runtime, cameraGray, { cropped });
+      if (candidateScore(camCand) > candidateScore(best)) {
+        best = camCand;
+        bestGray = cameraGray;
+      }
+    }
+
+    // Pass 4: Automatic perspective quad detection & unwarping for angled camera photos
+    if (!cropped && (!best?.valid || (cameraPhoto && !best.reliable))) {
+      const quadPx = detectBoardQuad(flattenIllumination(denoiseMoire(gray0)));
+      if (quadPx) {
+        const warped = warpQuadGray(gray0, quadPx, 768);
+        if (warped) {
+          const quadCand = await runOnWarpedBoard(runtime, warped);
+          if (candidateScore(quadCand) > candidateScore(best) + 0.15) {
+            best = quadCand;
+            bestGray = gray0;
+            bestQuadNorm = normalizeQuadForImage(quadPx, gray0);
+          }
+        }
+      }
+    }
+
+    // Pass 5: Small-angle camera tilt deskew (-5°, -2.5°, +2.5°, +5°)
+    if (!cropped && (!best?.valid || (cameraPhoto && best.meanConfidence < 0.84))) {
+      for (const deg of [-3, 3, -6, 6]) {
+        const tiltedGray = flattenIllumination(denoiseMoire(bitmapToGray(img, deg)));
+        const tiltCand = await runOnGray(runtime, tiltedGray, { cropped: false });
+        if (candidateScore(tiltCand) > candidateScore(best) + 0.25) {
+          best = tiltCand;
+          bestGray = tiltedGray;
+          bestRotation = deg;
+          bestQuadNorm = null;
+          if (best.reliable) break;
+        }
+      }
+    }
+
+    // Pass 6: Full rotation rescue (180° upside-down photo, then 90°/270° sideways camera shots)
     if (!best?.valid || best.meanConfidence < 0.82) {
       for (const deg of [180, 90, 270]) {
-        const rotGray = bitmapToGray(img, deg);
+        const rotGray = cameraPhoto
+          ? flattenIllumination(denoiseMoire(bitmapToGray(img, deg)))
+          : bitmapToGray(img, deg);
         const rotCand = await runOnGray(runtime, rotGray, { cropped });
         if (candidateScore(rotCand) > candidateScore(best) + 0.35) {
           best = rotCand;
           bestGray = rotGray;
           bestRotation = deg;
+          bestQuadNorm = null;
           if (best.reliable) break;
         }
       }
@@ -508,13 +622,18 @@ export async function recognizeScreenshot(source, { cropped = false } = {}) {
       return grayscaleCandidate ? {
         ...grayscaleCandidate,
         reliable: false,
-        reason: 'القطع الظاهرة ليست مؤكدة. راجع الرقعة يدوياً.',
-      } : { placement: null, reliable: false, reason: 'لم يُكتشف إطار رقعة 8×8 في الصورة.' };
+        reason: 'القطع الظاهرة ليست مؤكدة. راجع الرقعة يدوياً أو حدّد زوايا الرقعة الأربع.',
+      } : {
+        placement: null,
+        reliable: false,
+        detectedQuad: bestQuadNorm,
+        reason: 'لم يُكتشف إطار رقعة 8×8 تلقائياً — اسحب النقاط الأربع على زوايا الرقعة ثم اضغط «تصحيح المنظور وإعادة القراءة».',
+      };
     }
 
     // Check grayscale template recognizer on the detected board crop (for Chess.com neutral gray boards)
     let croppedCandidate = null;
-    if (bestRotation === 0 && best.corners) {
+    if (bestRotation === 0 && !bestQuadNorm && best.corners) {
       try {
         const croppedBlob = await cropModelBoard(source, best.corners);
         if (croppedBlob) {
@@ -523,9 +642,11 @@ export async function recognizeScreenshot(source, { cropped = false } = {}) {
             const oriented = resolveBoardOrientation(local.placement);
             croppedCandidate = { ...local, placement: oriented.placement, orientation: oriented.orientation };
             if (local.reliable) {
+              const detectedBox = normalizeCornersForImage(best.corners, bestGray);
               return {
                 ...croppedCandidate,
-                detectedBox: normalizeCornersForImage(best.corners, bestGray),
+                detectedBox,
+                detectedQuad: boxToNormalizedQuad(detectedBox),
               };
             }
           }
@@ -533,17 +654,21 @@ export async function recognizeScreenshot(source, { cropped = false } = {}) {
       } catch (error) { console.debug('Model crop scanner not available:', error); }
     }
 
-    const detectedBox = bestRotation === 0 ? normalizeCornersForImage(best.corners, bestGray) : null;
+    const detectedBox = (bestRotation === 0 && !bestQuadNorm)
+      ? normalizeCornersForImage(best.corners, bestGray)
+      : null;
+    const detectedQuad = bestQuadNorm || boxToNormalizedQuad(detectedBox);
     const scanned = {
       placement: best.placement,
       reliable: best.reliable,
-      reason: best.reason || (!best.reliable ? 'بعض القطع غير مؤكدة — راجع الرقعة المصغّرة أو اسحب مربعاً دقيقاً حول الرقعة.' : ''),
+      reason: best.reason || (!best.reliable ? 'بعض القطع غير مؤكدة — حرّك الزوايا الأربع حول الرقعة أو عدّل المربعات يدوياً.' : ''),
       meanConfidence: best.meanConfidence,
       minConfidence: best.minConfidence,
       orientation: best.orientation,
       detectedBox,
+      detectedQuad,
       rotationApplied: bestRotation,
-      method: 'onnx-vision',
+      method: bestQuadNorm ? 'onnx-perspective-auto' : 'onnx-vision',
     };
 
     const competing = croppedCandidate || grayscaleCandidate;
@@ -551,8 +676,9 @@ export async function recognizeScreenshot(source, { cropped = false } = {}) {
       return {
         ...((competing.meanError < 34) ? competing : scanned),
         detectedBox,
+        detectedQuad,
         reliable: false,
-        reason: 'التعرّف البصري أعطى نتائج متعارضة. راجع القطع أو حدّد إطار الرقعة بالسحب قبل التقييم.',
+        reason: 'التعرّف البصري أعطى نتائج متعارضة. راجع القطع أو اضبط الزوايا الأربع قبل التقييم.',
       };
     }
 

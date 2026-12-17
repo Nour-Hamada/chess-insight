@@ -136,8 +136,10 @@
           <p id="editor-error" class="manual-error editor-error" role="alert"></p>
           <div class="editor-toolbar-actions">
             <div class="editor-action-buttons">
+              <button type="button" id="editor-flip-btn" class="btn btn-secondary btn-sm editor-flip-btn" aria-pressed="false" title="قلب اتجاه الرقعة (الأبيض / الأسود بالأسفل)">⟳ قلب الرقعة</button>
               <button type="button" id="editor-clear-btn" class="btn btn-secondary btn-sm" title="إفراغ الرقعة بالكامل">🗑️ إفراغ الرقعة</button>
               <button type="button" id="editor-initial-btn" class="btn btn-secondary btn-sm" title="الوضعية الابتدائية">🔄 وضع البداية</button>
+              <button type="button" id="editor-camera-btn" class="btn btn-secondary btn-sm editor-camera-btn" title="التقاط الوضعية مباشرة من الكاميرا">📷 من الكاميرا</button>
             </div>
             <div class="editor-action-buttons">
               <button type="button" id="editor-done-btn" class="btn btn-primary btn-sm" title="اعتماد الوضعية وبدء التحليل">🚀 بدء التحليل</button>
@@ -447,35 +449,59 @@
     <div class="pgn-modal-content panel screenshot-modal-content">
       <div class="pgn-modal-head">
         <div class="modal-title-wrap">
-          <span class="kicker">التعرّف البصري بالذكاء الاصطناعي</span>
-          <h3 id="screenshot-modal-title">📷 استخراج وتقييم الوضعية من سكرين شوت
-          <span class="vision-version" title="نسخة تصحيح تعرّف قطع الشطرنج">VISION 3.1</span>
+          <span class="kicker">التعرّف البصري بالذكاء الاصطناعي · يدعم الكاميرا وتصحيح المنظور</span>
+          <h3 id="screenshot-modal-title">📷 استخراج الوضعية من الكاميرا أو سكرين شوت
+          <span class="vision-version" title="نسخة التعرّف البصري مع تصحيح منظور الكاميرا">VISION 4.0</span>
         </h3>
         </div>
         <button id="close-screenshot-btn" class="close-modal-btn" type="button" aria-label="إغلاق">✕</button>
       </div>
 
       <div class="pgn-modal-body screenshot-modal-body">
+        <!-- Live Camera Viewfinder Area (getUserMedia + 8x8 Alignment Guide) -->
+        <div id="camera-live-area" class="camera-live-area" hidden>
+          <div class="camera-stage">
+            <video id="camera-video" class="camera-video" playsinline autoplay muted></video>
+            <div class="camera-guide-overlay" aria-hidden="true">
+              <div class="camera-guide-frame">
+                <div class="camera-guide-grid"></div>
+                <span class="camera-corner tl"></span>
+                <span class="camera-corner tr"></span>
+                <span class="camera-corner br"></span>
+                <span class="camera-corner bl"></span>
+              </div>
+              <p class="camera-guide-tip">وجّه الكاميرا مباشرة نحو الرقعة بحيث تطابق المربع الأخضر 8×8</p>
+            </div>
+          </div>
+          <p id="camera-live-error" class="manual-error camera-live-error" role="alert"></p>
+          <div class="camera-controls-bar">
+            <button type="button" id="btn-camera-snap" class="btn btn-primary camera-snap-btn">📸 التقاط وتحليل الرقعة</button>
+            <button type="button" id="btn-camera-switch" class="btn btn-secondary btn-sm" title="تبديل بين الكاميرا الخلفية والأمامية">🔄 تبديل الكاميرا</button>
+            <button type="button" id="btn-camera-native" class="btn btn-secondary btn-sm" title="فتح تطبيق كاميرا الهاتف مباشرة">📱 كاميرا الجهاز</button>
+            <button type="button" id="btn-camera-cancel" class="btn btn-ghost btn-sm">✕ رجوع</button>
+          </div>
+        </div>
+
         <!-- Dropzone / Empty State -->
         <div id="screenshot-dropzone" class="screenshot-dropzone" tabindex="0">
           <div class="dropzone-icon">📷</div>
           <div class="dropzone-title">التقط صورة بالكاميرا أو الصق سكرين شوت <strong>(Ctrl + V)</strong></div>
-          <p class="dropzone-sub">يمكنك التصوير مباشرة من كاميرا الموبايل أو اختيار صورة من جهازك:</p>
+          <p class="dropzone-sub">صوّر رقعة الشطرنج من شاشة أو كتاب أو رقعة حقيقية مع تصحيح المنظور والزوايا الأربع:</p>
           
           <div class="dropzone-action-buttons">
             <button type="button" id="btn-camera-capture" class="btn btn-primary dropzone-cta-btn">
-              <span>📸</span> فتح الكاميرا والتقاط صورة
+              <span>📸</span> التقاط صورة من الكاميرا
             </button>
             <button type="button" id="btn-gallery-pick" class="btn btn-secondary dropzone-cta-btn">
-              <span>🖼️</span> اختيار صورة من المعرض
+              <span>🖼️</span> اختيار صورة من الجهاز
             </button>
           </div>
 
           <div class="dropzone-badges">
-            <span class="badge">📸 تصوير مباشر بالكاميرا</span>
-            <span class="badge">Chess.com</span>
-            <span class="badge">Lichess</span>
-            <span class="badge">مخططات وكتب</span>
+            <span class="badge">📸 كاميرا مباشرة + إطار 8×8</span>
+            <span class="badge">📐 تصحيح منظور 4 زوايا</span>
+            <span class="badge">Chess.com / Lichess</span>
+            <span class="badge">كتب وشاشات</span>
           </div>
           <input id="screenshot-camera-input" type="file" accept="image/*" capture="environment" hidden />
           <input id="screenshot-file-input" type="file" accept="image/*" hidden />
@@ -484,19 +510,31 @@
         <!-- Preview Area (When Image Loaded) -->
         <div id="screenshot-preview-area" class="screenshot-preview-area" hidden>
           <div class="screenshot-split-grid">
-            <!-- Left: Pasted Image -->
+            <!-- Left: Pasted / Camera Image -->
             <div class="screenshot-image-col">
               <span class="col-title">الصورة الملتقطة</span>
               <div class="screenshot-img-wrap">
-                <div class="screenshot-image-stage">
-                  <img id="screenshot-img-preview" alt="معاينة السكرين شوت" draggable="false" />
+                <div class="screenshot-image-stage" id="screenshot-image-stage">
+                  <img id="screenshot-img-preview" alt="معاينة الصورة" draggable="false" />
                   <div id="screenshot-detected-box" class="screenshot-detected-box" hidden></div>
                   <div id="screenshot-crop-overlay" class="screenshot-crop-overlay" hidden></div>
+                  <!-- 4-Corner Perspective Adjustment Layer (for camera photos) -->
+                  <div id="screenshot-quad-layer" class="screenshot-quad-layer" hidden>
+                    <svg id="screenshot-quad-svg" class="screenshot-quad-svg" aria-hidden="true"></svg>
+                    <button type="button" class="quad-handle" data-corner="0" aria-label="الزاوية العلوية اليسرى" title="اسحب لضبط الزاوية العلوية اليسرى"><span>1</span></button>
+                    <button type="button" class="quad-handle" data-corner="1" aria-label="الزاوية العلوية اليمنى" title="اسحب لضبط الزاوية العلوية اليمنى"><span>2</span></button>
+                    <button type="button" class="quad-handle" data-corner="2" aria-label="الزاوية السفلية اليمنى" title="اسحب لضبط الزاوية السفلية اليمنى"><span>3</span></button>
+                    <button type="button" class="quad-handle" data-corner="3" aria-label="الزاوية السفلية اليسرى" title="اسحب لضبط الزاوية السفلية اليسرى"><span>4</span></button>
+                  </div>
                 </div>
               </div>
               <div class="screenshot-crop-help">
-                <span>✂️ إذا كان الإطار الأخضر غير مطابق، اسحب مربعاً حول الرقعة لإعادة القراءة بدقة.</span>
-                <button id="screenshot-rescan-original" class="btn-subtle-tool" type="button">إعادة فحص الصورة الأصلية ↻</button>
+                <span id="screenshot-crop-tip">📐 لصور الكاميرا المائلة: اضبط الزوايا الـ4 حول الرقعة ثم اضغط «تصحيح المنظور».</span>
+                <div class="screenshot-crop-actions">
+                  <button id="btn-toggle-quad" class="btn-subtle-tool" type="button" aria-pressed="false" title="تفعيل أو إخفاء مقابض تحديد الزوايا الأربع للرقعة">📐 ضبط الزوايا الأربع</button>
+                  <button id="btn-apply-quad" class="btn-subtle-tool btn-apply-quad" type="button" hidden title="تصحيح منظور الصورة وإعادة قراءة الرقعة">✨ تصحيح المنظور والقراءة</button>
+                  <button id="screenshot-rescan-original" class="btn-subtle-tool" type="button">إعادة فحص ↻</button>
+                </div>
               </div>
             </div>
 
@@ -546,7 +584,10 @@
       </div>
 
       <div class="pgn-modal-footer screenshot-modal-footer">
-        <button id="screenshot-reset-btn" class="btn btn-ghost" type="button" hidden>صورة أخرى ↺</button>
+        <div class="screenshot-footer-left">
+          <button id="screenshot-retake-camera-btn" class="btn btn-secondary btn-sm" type="button" hidden>📸 تصوير بالكاميرا</button>
+          <button id="screenshot-reset-btn" class="btn btn-ghost" type="button" hidden>صورة أخرى ↺</button>
+        </div>
         <div class="modal-main-actions">
           <button id="screenshot-evaluate-btn" class="btn btn-primary btn-evaluate-action" type="button" disabled>
             🚀 تقييم الوضعية فوراً بمحرك Stockfish 19

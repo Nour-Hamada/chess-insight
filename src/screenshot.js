@@ -1,6 +1,7 @@
 import { Chess } from 'chess.js';
 import { getPieceSvg } from './pieces.js';
 import { recognizeScreenshot, validatePlacement } from './screenshot-recognition.js';
+import { applyHomography, computeHomography, normalizeQuadOrder } from './camera-vision.js';
 
 export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) {
   const modal = document.getElementById('screenshot-modal');
@@ -19,10 +20,27 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
   const turnHint = document.getElementById('turn-hint');
   const evaluateBtn = document.getElementById('screenshot-evaluate-btn');
   const resetBtn = document.getElementById('screenshot-reset-btn');
+  const retakeCameraBtn = document.getElementById('screenshot-retake-camera-btn');
   const cropOverlay = document.getElementById('screenshot-crop-overlay');
   const detectedBoxEl = document.getElementById('screenshot-detected-box');
   const orientationBadge = document.getElementById('screenshot-orientation-badge');
   const rescanOriginalBtn = document.getElementById('screenshot-rescan-original');
+
+  // Live camera viewfinder elements
+  const cameraLiveArea = document.getElementById('camera-live-area');
+  const cameraVideo = document.getElementById('camera-video');
+  const cameraLiveError = document.getElementById('camera-live-error');
+  const btnCameraSnap = document.getElementById('btn-camera-snap');
+  const btnCameraSwitch = document.getElementById('btn-camera-switch');
+  const btnCameraNative = document.getElementById('btn-camera-native');
+  const btnCameraCancel = document.getElementById('btn-camera-cancel');
+
+  // 4-corner perspective adjustment elements
+  const quadLayer = document.getElementById('screenshot-quad-layer');
+  const quadSvg = document.getElementById('screenshot-quad-svg');
+  const btnToggleQuad = document.getElementById('btn-toggle-quad');
+  const btnApplyQuad = document.getElementById('btn-apply-quad');
+  const quadHandles = Array.from(document.querySelectorAll('#screenshot-quad-layer .quad-handle'));
 
   // Transformation & quick edit controls
   const btnRotate180 = document.getElementById('btn-rotate-180');
@@ -31,7 +49,7 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
   const brushWhiteRow = document.getElementById('screenshot-brush-white');
   const brushBlackRow = document.getElementById('screenshot-brush-black');
 
-  if (!modal) return;
+  if (!modal) return null;
 
   // 8x8 piece grid: null or { color: 'w'|'b', type: 'p'|'n'|'b'|'r'|'q'|'k' }
   let currentGrid = createInitialGrid();
@@ -39,11 +57,27 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
   let boardPerspective = 'w'; // 'w' = White at bottom attacking UP; 'b' = Black at bottom attacking UP.
   let currentImageBlob = null;
   let currentImageUrl = null;
+  let currentIsCameraPhoto = false;
   let isScanning = false;
   let scanGeneration = 0;
   let cropStart = null;
   let activeBrush = null; // null (move mode), 'erase', or { color, type }
   let selectedMiniCell = null; // { r, c } for move mode
+
+  // Camera stream state
+  let cameraStream = null;
+  let cameraFacingMode = 'environment';
+
+  // 4-corner normalized quad [TL, TR, BR, BL] in [0..1]
+  const defaultQuad = () => [
+    { x: 0.12, y: 0.12 },
+    { x: 0.88, y: 0.12 },
+    { x: 0.88, y: 0.88 },
+    { x: 0.12, y: 0.88 },
+  ];
+  let quadPoints = defaultQuad();
+  let quadModeActive = false;
+  let draggingCornerIdx = -1;
 
   const blankGrid = () => Array.from({ length: 8 }, () => Array(8).fill(null));
   
@@ -74,13 +108,272 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
     }
   }
 
+  function stopCameraStream() {
+    if (cameraStream) {
+      try {
+        cameraStream.getTracks().forEach(t => t.stop());
+      } catch {}
+      cameraStream = null;
+    }
+    if (cameraVideo) {
+      try { cameraVideo.srcObject = null; } catch {}
+    }
+  }
+
   function closeModal() {
+    stopCameraStream();
+    if (cameraLiveArea) cameraLiveArea.hidden = true;
     try {
       if (modal.open) modal.close();
     } catch {
       modal.removeAttribute('open');
     }
   }
+
+  modal.addEventListener('close', () => {
+    stopCameraStream();
+    if (cameraLiveArea) cameraLiveArea.hidden = true;
+  });
+
+  function setQuadMode(active) {
+    quadModeActive = Boolean(active);
+    if (quadLayer) quadLayer.hidden = !quadModeActive;
+    if (btnApplyQuad) btnApplyQuad.hidden = !quadModeActive;
+    if (btnToggleQuad) {
+      btnToggleQuad.setAttribute('aria-pressed', String(quadModeActive));
+      btnToggleQuad.textContent = quadModeActive ? '📐 إخفاء الزوايا الأربع' : '📐 ضبط الزوايا الأربع';
+    }
+    if (quadModeActive && detectedBoxEl) detectedBoxEl.hidden = true;
+    if (quadModeActive) renderQuadOverlay();
+  }
+
+  function renderQuadOverlay() {
+    if (!quadLayer || !quadSvg || !quadModeActive) return;
+    const draw = () => {
+      const rect = imgElement.getBoundingClientRect();
+      const stage = imgElement.parentElement?.getBoundingClientRect();
+      if (!rect.width || !rect.height || !stage) return;
+      const offX = rect.left - stage.left;
+      const offY = rect.top - stage.top;
+      const ptsPx = quadPoints.map(p => ({
+        x: offX + p.x * rect.width,
+        y: offY + p.y * rect.height,
+      }));
+
+      quadHandles.forEach((handle, idx) => {
+        const pt = ptsPx[idx];
+        if (!pt) return;
+        handle.style.left = `${pt.x}px`;
+        handle.style.top = `${pt.y}px`;
+      });
+
+      const polyStr = ptsPx.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+      const unitSq = [
+        { x: 0, y: 0 },
+        { x: 1, y: 0 },
+        { x: 1, y: 1 },
+        { x: 0, y: 1 },
+      ];
+      const H = computeHomography(unitSq, ptsPx);
+      let gridLines = '';
+      if (H) {
+        for (let i = 1; i < 8; i++) {
+          const t = i / 8;
+          const v0 = applyHomography(H, t, 0);
+          const v1 = applyHomography(H, t, 1);
+          const h0 = applyHomography(H, 0, t);
+          const h1 = applyHomography(H, 1, t);
+          gridLines += `<line x1="${v0.x.toFixed(1)}" y1="${v0.y.toFixed(1)}" x2="${v1.x.toFixed(1)}" y2="${v1.y.toFixed(1)}" stroke="rgba(134, 239, 172, 0.72)" stroke-width="1.2" />`;
+          gridLines += `<line x1="${h0.x.toFixed(1)}" y1="${h0.y.toFixed(1)}" x2="${h1.x.toFixed(1)}" y2="${h1.y.toFixed(1)}" stroke="rgba(134, 239, 172, 0.72)" stroke-width="1.2" />`;
+        }
+      }
+      quadSvg.innerHTML =
+        `<polygon points="${polyStr}" fill="rgba(34, 197, 94, 0.1)" stroke="#22c55e" stroke-width="2.2" />` +
+        gridLines;
+    };
+    if (imgElement.complete && imgElement.naturalWidth) draw();
+    else imgElement.addEventListener('load', draw, { once: true });
+  }
+
+  window.addEventListener('resize', () => {
+    if (quadModeActive && !previewArea.hidden) renderQuadOverlay();
+  });
+
+  quadHandles.forEach((handle, idx) => {
+    handle.addEventListener('pointerdown', (e) => {
+      if (isScanning) return;
+      draggingCornerIdx = idx;
+      handle.classList.add('dragging');
+      handle.setPointerCapture?.(e.pointerId);
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    handle.addEventListener('pointermove', (e) => {
+      if (draggingCornerIdx !== idx) return;
+      const rect = imgElement.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const nx = Math.max(0.01, Math.min(0.99, (e.clientX - rect.left) / rect.width));
+      const ny = Math.max(0.01, Math.min(0.99, (e.clientY - rect.top) / rect.height));
+      quadPoints[idx] = { x: nx, y: ny };
+      renderQuadOverlay();
+      e.preventDefault();
+    });
+    const endDrag = () => {
+      if (draggingCornerIdx !== idx) return;
+      draggingCornerIdx = -1;
+      handle.classList.remove('dragging');
+    };
+    handle.addEventListener('pointerup', endDrag);
+    handle.addEventListener('pointercancel', endDrag);
+  });
+
+  btnToggleQuad?.addEventListener('click', () => {
+    setQuadMode(!quadModeActive);
+  });
+
+  btnApplyQuad?.addEventListener('click', async () => {
+    if (!currentImageBlob || isScanning) return;
+    const ordered = normalizeQuadOrder(quadPoints);
+    if (ordered) quadPoints = ordered;
+    renderQuadOverlay();
+    await scanImage(currentImageBlob, {
+      cropped: false,
+      cameraPhoto: true,
+      quad: quadPoints,
+    });
+  });
+
+  async function startLiveCamera() {
+    openModal();
+    stopCameraStream();
+    if (cameraLiveError) cameraLiveError.textContent = '';
+
+    const mediaDevices = typeof navigator !== 'undefined' ? navigator.mediaDevices : null;
+    if (!mediaDevices || typeof mediaDevices.getUserMedia !== 'function') {
+      // No live getUserMedia available (e.g., insecure context / unsupported browser) -> native capture input
+      if (cameraInput) {
+        cameraInput.click();
+        return;
+      }
+      if (cameraLiveError) {
+        cameraLiveError.textContent = 'المتصفح لا يدعم فتح الكاميرا المباشرة هنا — اختر صورة من الجهاز.';
+      }
+      return;
+    }
+
+    dropzone.hidden = true;
+    previewArea.hidden = true;
+    if (cameraLiveArea) cameraLiveArea.hidden = false;
+    if (resetBtn) resetBtn.hidden = true;
+    if (retakeCameraBtn) retakeCameraBtn.hidden = true;
+
+    try {
+      let stream = null;
+      try {
+        stream = await mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: cameraFacingMode },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+          },
+          audio: false,
+        });
+      } catch {
+        // Fallback to any available camera without resolution/facing constraints
+        stream = await mediaDevices.getUserMedia({ video: true, audio: false });
+      }
+      cameraStream = stream;
+      if (cameraVideo) {
+        cameraVideo.srcObject = stream;
+        await cameraVideo.play().catch(() => {});
+      }
+    } catch (err) {
+      if (cameraLiveError) {
+        cameraLiveError.textContent =
+          'تعذر تشغيل الكاميرا المباشرة (تأكد من منح إذن الكاميرا للمتصفح) — يمكنك استخدام «كاميرا الجهاز» أو اختيار صورة.';
+      }
+      console.warn('Live camera unavailable:', err);
+    }
+  }
+
+  function computeGuideQuadForVideo(videoEl) {
+    // Map the visible square guide box (78% of container height) back into full-frame normalized coords
+    const vw = videoEl.videoWidth || 1280;
+    const vh = videoEl.videoHeight || 720;
+    const rect = videoEl.getBoundingClientRect();
+    const cw = rect.width || 4;
+    const ch = rect.height || 3;
+    // Account for object-fit: cover cropping
+    const videoAspect = vw / vh;
+    const boxAspect = cw / ch;
+    let visW = 1, visH = 1, offX = 0, offY = 0;
+    if (videoAspect > boxAspect) {
+      visW = boxAspect / videoAspect;
+      offX = (1 - visW) / 2;
+    } else {
+      visH = videoAspect / boxAspect;
+      offY = (1 - visH) / 2;
+    }
+    const guidePx = Math.min(ch * 0.78, cw * 0.82);
+    const gx = (guidePx / cw) * visW;
+    const gy = (guidePx / ch) * visH;
+    const x0 = Math.max(0.02, offX + (visW - gx) / 2);
+    const y0 = Math.max(0.02, offY + (visH - gy) / 2);
+    const x1 = Math.min(0.98, x0 + gx);
+    const y1 = Math.min(0.98, y0 + gy);
+    return [
+      { x: x0, y: y0 },
+      { x: x1, y: y0 },
+      { x: x1, y: y1 },
+      { x: x0, y: y1 },
+    ];
+  }
+
+  btnCameraSnap?.addEventListener('click', async () => {
+    if (!cameraVideo || !cameraVideo.videoWidth || !cameraVideo.videoHeight) {
+      if (cameraLiveError) cameraLiveError.textContent = 'انتظر ثانية حتى تعمل الكاميرا ثم اضغط التقاط.';
+      return;
+    }
+    const vw = cameraVideo.videoWidth;
+    const vh = cameraVideo.videoHeight;
+    const initialQuad = computeGuideQuadForVideo(cameraVideo);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = vw;
+    canvas.height = vh;
+    canvas.getContext('2d').drawImage(cameraVideo, 0, 0, vw, vh);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.94));
+    stopCameraStream();
+    if (cameraLiveArea) cameraLiveArea.hidden = true;
+    if (blob) {
+      await handleImageInput(blob, { cameraPhoto: true, initialQuad });
+    }
+  });
+
+  btnCameraSwitch?.addEventListener('click', () => {
+    cameraFacingMode = cameraFacingMode === 'environment' ? 'user' : 'environment';
+    void startLiveCamera();
+  });
+
+  btnCameraNative?.addEventListener('click', () => {
+    stopCameraStream();
+    if (cameraLiveArea) cameraLiveArea.hidden = true;
+    if (!currentImageBlob) dropzone.hidden = false;
+    else previewArea.hidden = false;
+    cameraInput?.click();
+  });
+
+  btnCameraCancel?.addEventListener('click', () => {
+    stopCameraStream();
+    if (cameraLiveArea) cameraLiveArea.hidden = true;
+    if (currentImageBlob) {
+      previewArea.hidden = false;
+      if (resetBtn) resetBtn.hidden = false;
+      if (retakeCameraBtn) retakeCameraBtn.hidden = false;
+    } else {
+      dropzone.hidden = false;
+    }
+  });
 
   function syncOrientationBadge() {
     if (!orientationBadge) return;
@@ -112,6 +405,7 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
   }
 
   function resetView() {
+    stopCameraStream();
     scanGeneration++; // Invalidates a previous asynchronous recognition attempt.
     currentGrid = createInitialGrid();
     clearTurnChoice();
@@ -119,15 +413,20 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
     syncOrientationBadge();
     currentImageBlob = null;
     currentImageUrl = null;
+    currentIsCameraPhoto = false;
     isScanning = false;
     activeBrush = null;
     selectedMiniCell = null;
+    quadPoints = defaultQuad();
+    setQuadMode(false);
     syncBrushUi();
+    if (cameraLiveArea) cameraLiveArea.hidden = true;
     if (cropOverlay) cropOverlay.hidden = true;
     if (detectedBoxEl) detectedBoxEl.hidden = true;
     dropzone.hidden = false;
     previewArea.hidden = true;
     if (resetBtn) resetBtn.hidden = true;
+    if (retakeCameraBtn) retakeCameraBtn.hidden = true;
     imgElement.src = '';
     fenInput.value = '';
     scanStatus.textContent = '';
@@ -213,12 +512,17 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
   const btnCameraCapture = document.getElementById('btn-camera-capture');
   const btnGalleryPick = document.getElementById('btn-gallery-pick');
 
-  if (btnCameraCapture && cameraInput) {
+  if (btnCameraCapture) {
     btnCameraCapture.addEventListener('click', (e) => {
       e.stopPropagation();
-      cameraInput.click();
+      void startLiveCamera();
     });
   }
+
+  retakeCameraBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    void startLiveCamera();
+  });
 
   if (btnGalleryPick && fileInput) {
     btnGalleryPick.addEventListener('click', (e) => {
@@ -234,16 +538,16 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
 
   cameraInput?.addEventListener('change', () => {
     if (cameraInput.files && cameraInput.files.length > 0) {
-      if (!modal.open) modal.showModal();
-      handleImageInput(cameraInput.files[0]);
+      if (!modal.open) openModal();
+      handleImageInput(cameraInput.files[0], { cameraPhoto: true });
       cameraInput.value = '';
     }
   });
 
   fileInput.addEventListener('change', () => {
     if (fileInput.files && fileInput.files.length > 0) {
-      if (!modal.open) modal.showModal();
-      handleImageInput(fileInput.files[0]);
+      if (!modal.open) openModal();
+      handleImageInput(fileInput.files[0], { cameraPhoto: false });
       fileInput.value = '';
     }
   });
@@ -282,7 +586,7 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
   }
 
   imgElement.addEventListener('pointerdown', e => {
-    if (!currentImageBlob || isScanning || e.button !== 0) return;
+    if (!currentImageBlob || isScanning || quadModeActive || e.button !== 0) return;
     cropStart = cropRectFromPointer(e);
     imgElement.setPointerCapture?.(e.pointerId);
     e.preventDefault();
@@ -313,11 +617,11 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
       selection.height * imgElement.naturalHeight,
       0, 0, 768, 768);
     const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
-    if (blob) await scanImage(blob, true);
+    if (blob) await scanImage(blob, { cropped: true, cameraPhoto: currentIsCameraPhoto });
     if (cropOverlay) cropOverlay.hidden = true;
   });
   rescanOriginalBtn?.addEventListener('click', () => {
-    if (currentImageBlob) scanImage(currentImageBlob, false);
+    if (currentImageBlob) scanImage(currentImageBlob, { cropped: false, cameraPhoto: currentIsCameraPhoto });
   });
 
   // Turn toggles
@@ -537,18 +841,24 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
 
   // Only a trained per-square classifier may label pieces. No invented
   // bishops, no color-threshold-to-piece guesses, and no auto-inserted kings.
-  async function handleImageInput(file) {
+  async function handleImageInput(file, { cameraPhoto = false, initialQuad = null } = {}) {
     if (!file) return;
+    stopCameraStream();
     currentImageBlob = file;
+    currentIsCameraPhoto = Boolean(cameraPhoto);
     currentGrid = blankGrid();
     clearTurnChoice();
     renderMiniBoardFromGrid();
     updateFenFromGrid();
+    if (cameraLiveArea) cameraLiveArea.hidden = true;
     dropzone.hidden = true;
     previewArea.hidden = false;
     if (resetBtn) resetBtn.hidden = false;
+    if (retakeCameraBtn) retakeCameraBtn.hidden = false;
     activeBrush = null;
     selectedMiniCell = null;
+    quadPoints = initialQuad ? initialQuad.map(p => ({ ...p })) : defaultQuad();
+    setQuadMode(false);
     syncBrushUi();
 
     if (currentImageUrl) URL.revokeObjectURL(currentImageUrl);
@@ -556,23 +866,39 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
     imgElement.src = currentImageUrl;
     imgElement.draggable = false;
     if (cropOverlay) cropOverlay.hidden = true;
-    await scanImage(file, false);
+    await scanImage(file, {
+      cropped: false,
+      cameraPhoto: currentIsCameraPhoto,
+      quad: initialQuad,
+    });
   }
 
-  async function scanImage(file, cropped) {
+  async function scanImage(file, options = false) {
+    const opts = typeof options === 'boolean'
+      ? { cropped: options, cameraPhoto: currentIsCameraPhoto, quad: null }
+      : { cropped: Boolean(options?.cropped), cameraPhoto: Boolean(options?.cameraPhoto), quad: options?.quad || null };
     const sequence = ++scanGeneration;
     isScanning = true;
-    if (cropped && detectedBoxEl) detectedBoxEl.hidden = true;
+    if ((opts.cropped || opts.quad) && detectedBoxEl) detectedBoxEl.hidden = true;
     validateSubmit();
-    scanStatus.textContent = cropped
-      ? '⏳ جارٍ تحليل الرقعة المحددة باستخدام نموذج التعرّف البصري…'
-      : '⏳ جارٍ اكتشاف حدود الرقعة وقراءة المربعات الـ64…';
+    scanStatus.textContent = opts.quad
+      ? '⏳ جارٍ تصحيح منظور الزوايا الأربع وتوحيد الإضاءة لقراءة المربعات الـ64…'
+      : opts.cameraPhoto
+        ? '⏳ جارٍ معالجة صورة الكاميرا وتصحيح الإضاءة والمنظور…'
+        : opts.cropped
+          ? '⏳ جارٍ تحليل الرقعة المحددة باستخدام نموذج التعرّف البصري…'
+          : '⏳ جارٍ اكتشاف حدود الرقعة وقراءة المربعات الـ64…';
     scanStatus.className = 'screenshot-status loading';
     try {
-      // A browser-side ONNX neural model detects board bounds and each piece.
-      const result = await recognizeScreenshot(file, { cropped });
+      // A browser-side ONNX neural model (VISION 4.0) with perspective warp & lighting rescue.
+      const result = await recognizeScreenshot(file, opts);
       if (sequence !== scanGeneration) return;
-      if (!cropped) showDetectedBox(result.detectedBox || null);
+      if (result.detectedQuad) {
+        quadPoints = result.detectedQuad.map(p => ({ ...p }));
+      }
+      if (!opts.cropped && !opts.quad && !quadModeActive) {
+        showDetectedBox(result.detectedBox || null);
+      }
       if (result.placement) {
         boardPerspective = result.orientation === 'black' ? 'b' : 'w';
         syncOrientationBadge();
@@ -584,27 +910,35 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
           const orientText = boardPerspective === 'b' ? ' (الأسود بالأسفل ⬆️)' : ' (الأبيض بالأسفل ⬆️)';
           scanStatus.textContent = result.reliable
             ? `✅ تم استخراج الوضعية بنجاح تلقائياً${orientText}! حدد صاحب الدور واضغط تقييم.`
-            : `✅ تم استخراج الوضعية${orientText}. راجع القطع سريعاً، حدد صاحب الدور، ثم اضغط تقييم.`;
+            : `✅ تم استخراج الوضعية${orientText}. راجع القطع أو اضبط الزوايا الأربع إن لزم، ثم حدد صاحب الدور.`;
           scanStatus.className = 'screenshot-status success';
+          if (opts.cameraPhoto && !result.reliable) {
+            setQuadMode(true);
+          } else if (quadModeActive && result.reliable) {
+            renderQuadOverlay();
+          }
         } else {
-          scanStatus.textContent = `⚠️ تم رصد بعض القطع: ${validation.reason} عدّلها بالنقر على الرقعة المصغّرة أو اسحب مربعاً حول الرقعة.`;
+          scanStatus.textContent = `⚠️ تم رصد بعض القطع: ${validation.reason} اضبط النقاط الـ4 حول زوايا الرقعة واضغط «تصحيح المنظور والقراءة».`;
           scanStatus.className = 'screenshot-status warning';
+          setQuadMode(true);
         }
       } else {
         currentGrid = blankGrid();
         renderMiniBoardFromGrid();
         updateFenFromGrid();
-        scanStatus.textContent = '⚠️ ' + (result.reason || 'تعذر التعرّف بشكل موثوق على الرقعة.') +
-          ' اسحب مربعاً دقيقاً حول الرقعة في الصورة لإعادة القراءة، أو اضغط «فتح في المحرر».';
+        scanStatus.textContent = '⚠️ ' + (result.reason || 'تعذر التعرّف التلقائي على الرقعة في صورة الكاميرا.') +
+          ' ضع النقاط الخضراء الـ4 على زوايا الرقعة بالضبط ثم اضغط «✨ تصحيح المنظور والقراءة».';
         scanStatus.className = 'screenshot-status warning';
+        setQuadMode(true);
       }
     } catch (error) {
       if (sequence !== scanGeneration) return;
       currentGrid = blankGrid();
       renderMiniBoardFromGrid();
       updateFenFromGrid();
-      scanStatus.textContent = '⚠️ تعذر تحليل الصورة: ' + (error.message || 'تأكد من وضوح الصورة وتصوير الرقعة رأسياً.') + ' يمكنك استخدام «تعديل الرقعة» لوضع القطع يدوياً.';
+      scanStatus.textContent = '⚠️ تعذر تحليل الصورة: ' + (error.message || 'تأكد من وضوح الصورة.') + ' اضبط الزوايا الأربع أو استخدم «فتح في المحرر».';
       scanStatus.className = 'screenshot-status warning';
+      setQuadMode(true);
       console.warn('Chess screenshot recognition error:', error);
     } finally {
       if (sequence === scanGeneration) {
@@ -776,4 +1110,9 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
   // Initial render
   renderMiniBoardFromGrid();
   updateFenFromGrid();
+
+  return {
+    openModal,
+    openCamera: () => { void startLiveCamera(); },
+  };
 }

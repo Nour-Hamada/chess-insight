@@ -38,6 +38,7 @@ let game = null;
 let currentPgn = '';
 let position = 0;
 let flipped = false;
+let screenshotApi = null;
 let worker = null;
 let readyPromise = null;
 let runId = 0;
@@ -589,6 +590,18 @@ function initEditorPalette() {
     renderBoard();
   });
 
+  byId('editor-flip-btn')?.addEventListener('click', () => {
+    flipped = !flipped;
+    byId('header-flip-btn')?.setAttribute('aria-pressed', String(flipped));
+    byId('editor-flip-btn')?.setAttribute('aria-pressed', String(flipped));
+    renderBoard();
+    status(flipped ? 'تم قلب الرقعة: الأسود الآن بالأسفل ⬆️' : 'تم قلب الرقعة: الأبيض الآن بالأسفل ⬆️', 'info');
+  });
+
+  byId('editor-camera-btn')?.addEventListener('click', () => {
+    if (screenshotApi) screenshotApi.openCamera();
+  });
+
   byId('editor-clear-btn')?.addEventListener('click', () => {
     editorPieces = {};
     editorSelectedBoardSquare = null;
@@ -644,6 +657,7 @@ function openBoardEditor(clear = false, customFen = null, perspective = null) {
     flipped = perspective === 'b';
     byId('header-flip-btn')?.setAttribute('aria-pressed', String(flipped));
   }
+  byId('editor-flip-btn')?.setAttribute('aria-pressed', String(flipped));
   if (clear) {
     editorPieces = {};
     editorTurn = 'w';
@@ -2649,10 +2663,8 @@ byId('manual-exit').addEventListener('click', () => { if (hasUserGame) leaveManu
 
 // Clear board and editor triggers
 byId('header-camera-btn')?.addEventListener('click', () => {
-  const isTouch = window.matchMedia?.('(pointer: coarse)')?.matches;
-  const cameraInput = byId('screenshot-camera-input');
-  if (isTouch && cameraInput) {
-    cameraInput.click();
+  if (screenshotApi) {
+    screenshotApi.openCamera();
   } else {
     const sm = byId('screenshot-modal');
     if (sm && !sm.open) sm.showModal();
@@ -2662,6 +2674,7 @@ byId('header-new-game-btn')?.addEventListener('click', () => { void resetBoardTo
 byId('header-flip-btn')?.addEventListener('click', () => {
   flipped = !flipped;
   byId('header-flip-btn')?.setAttribute('aria-pressed', String(flipped));
+  byId('editor-flip-btn')?.setAttribute('aria-pressed', String(flipped));
   renderBoard();
 });
 byId('header-clear-btn')?.addEventListener('click', () => openBoardEditor(true));
@@ -2750,6 +2763,7 @@ byId('last-btn').addEventListener('click', () => {
 byId('flip-btn').addEventListener('click', () => {
   flipped = !flipped;
   byId('header-flip-btn')?.setAttribute('aria-pressed', String(flipped));
+  byId('editor-flip-btn')?.setAttribute('aria-pressed', String(flipped));
   renderBoard();
 });
 
@@ -2950,7 +2964,7 @@ function applyPositionFromScreenshot(fen, _blob = null, perspective = null) {
   }
 }
 
-initScreenshotFeature({
+screenshotApi = initScreenshotFeature({
   onApplyFen: applyPositionFromScreenshot,
   onStatus: status,
   onOpenInEditor: (fen, perspective) => openBoardEditor(false, fen, perspective)
