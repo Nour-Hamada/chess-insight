@@ -38,6 +38,7 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
   // 4-corner perspective adjustment elements
   const quadLayer = document.getElementById('screenshot-quad-layer');
   const quadSvg = document.getElementById('screenshot-quad-svg');
+  const btnAiVisionScan = document.getElementById('btn-ai-vision-scan');
   const btnToggleQuad = document.getElementById('btn-toggle-quad');
   const btnApplyQuad = document.getElementById('btn-apply-quad');
   const quadHandles = Array.from(document.querySelectorAll('#screenshot-quad-layer .quad-handle'));
@@ -227,6 +228,16 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
     handle.addEventListener('pointercancel', endDrag);
   });
 
+  btnAiVisionScan?.addEventListener('click', async () => {
+    if (!currentImageBlob || isScanning) return;
+    await scanImage(currentImageBlob, {
+      cropped: false,
+      cameraPhoto: true,
+      preferAiVision: true,
+      quad: quadModeActive ? quadPoints : null,
+    });
+  });
+
   btnToggleQuad?.addEventListener('click', () => {
     setQuadMode(!quadModeActive);
   });
@@ -239,6 +250,7 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
     await scanImage(currentImageBlob, {
       cropped: false,
       cameraPhoto: true,
+      preferAiVision: true,
       quad: quadPoints,
     });
   });
@@ -266,6 +278,10 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
     if (cameraLiveArea) cameraLiveArea.hidden = false;
     if (resetBtn) resetBtn.hidden = true;
     if (retakeCameraBtn) retakeCameraBtn.hidden = true;
+    if (btnCameraSnap) {
+      btnCameraSnap.disabled = true;
+      btnCameraSnap.textContent = '⏳ جارٍ تشغيل الكاميرا…';
+    }
 
     try {
       let stream = null;
@@ -284,13 +300,35 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
       }
       cameraStream = stream;
       if (cameraVideo) {
+        cameraVideo.setAttribute('playsinline', '');
+        cameraVideo.muted = true;
         cameraVideo.srcObject = stream;
+        await new Promise((resolve) => {
+          if (cameraVideo.readyState >= 1 && cameraVideo.videoWidth > 0) {
+            resolve();
+            return;
+          }
+          const done = () => {
+            cameraVideo.removeEventListener('loadedmetadata', done);
+            resolve();
+          };
+          cameraVideo.addEventListener('loadedmetadata', done, { once: true });
+          setTimeout(done, 2500);
+        });
         await cameraVideo.play().catch(() => {});
       }
+      if (btnCameraSnap) {
+        btnCameraSnap.disabled = false;
+        btnCameraSnap.textContent = '📸 التقاط وتحليل الرقعة';
+      }
     } catch (err) {
+      if (btnCameraSnap) {
+        btnCameraSnap.disabled = false;
+        btnCameraSnap.textContent = '📸 التقاط وتحليل الرقعة';
+      }
       if (cameraLiveError) {
         cameraLiveError.textContent =
-          'تعذر تشغيل الكاميرا المباشرة (تأكد من منح إذن الكاميرا للمتصفح) — يمكنك استخدام «كاميرا الجهاز» أو اختيار صورة.';
+          'تعذر تشغيل الكاميرا المباشرة (تأكد من منح إذن الكاميرا للمتصفح) — اضغط «📱 كاميرا الجهاز» للتصوير فوراً أو اختر صورة.';
       }
       console.warn('Live camera unavailable:', err);
     }
@@ -331,12 +369,12 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
 
   btnCameraSnap?.addEventListener('click', async () => {
     if (!cameraVideo || !cameraVideo.videoWidth || !cameraVideo.videoHeight) {
-      if (cameraLiveError) cameraLiveError.textContent = 'انتظر ثانية حتى تعمل الكاميرا ثم اضغط التقاط.';
+      if (cameraLiveError) cameraLiveError.textContent = 'انتظر ثانية حتى تعمل الكاميرا أو استخدم «📱 كاميرا الجهاز».';
       return;
     }
     const vw = cameraVideo.videoWidth;
     const vh = cameraVideo.videoHeight;
-    const initialQuad = computeGuideQuadForVideo(cameraVideo);
+    const guideQuad = computeGuideQuadForVideo(cameraVideo);
 
     const canvas = document.createElement('canvas');
     canvas.width = vw;
@@ -346,7 +384,9 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
     stopCameraStream();
     if (cameraLiveArea) cameraLiveArea.hidden = true;
     if (blob) {
-      await handleImageInput(blob, { cameraPhoto: true, initialQuad });
+      // Do NOT force a blind rigid crop on initial scan — let AI Vision read the full camera frame,
+      // while pre-positioning the 4-corner handles at the guide box if the user wants to refine manually.
+      await handleImageInput(blob, { cameraPhoto: true, initialQuad: null, presetQuad: guideQuad });
     }
   });
 
@@ -841,7 +881,7 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
 
   // Only a trained per-square classifier may label pieces. No invented
   // bishops, no color-threshold-to-piece guesses, and no auto-inserted kings.
-  async function handleImageInput(file, { cameraPhoto = false, initialQuad = null } = {}) {
+  async function handleImageInput(file, { cameraPhoto = false, initialQuad = null, presetQuad = null } = {}) {
     if (!file) return;
     stopCameraStream();
     currentImageBlob = file;
@@ -857,7 +897,9 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
     if (retakeCameraBtn) retakeCameraBtn.hidden = false;
     activeBrush = null;
     selectedMiniCell = null;
-    quadPoints = initialQuad ? initialQuad.map(p => ({ ...p })) : defaultQuad();
+    quadPoints = (initialQuad || presetQuad)
+      ? (initialQuad || presetQuad).map(p => ({ ...p }))
+      : defaultQuad();
     setQuadMode(false);
     syncBrushUi();
 
@@ -869,28 +911,34 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
     await scanImage(file, {
       cropped: false,
       cameraPhoto: currentIsCameraPhoto,
+      preferAiVision: currentIsCameraPhoto,
       quad: initialQuad,
     });
   }
 
   async function scanImage(file, options = false) {
     const opts = typeof options === 'boolean'
-      ? { cropped: options, cameraPhoto: currentIsCameraPhoto, quad: null }
-      : { cropped: Boolean(options?.cropped), cameraPhoto: Boolean(options?.cameraPhoto), quad: options?.quad || null };
+      ? { cropped: options, cameraPhoto: currentIsCameraPhoto, preferAiVision: false, quad: null }
+      : {
+          cropped: Boolean(options?.cropped),
+          cameraPhoto: Boolean(options?.cameraPhoto),
+          preferAiVision: Boolean(options?.preferAiVision),
+          quad: options?.quad || null,
+        };
     const sequence = ++scanGeneration;
     isScanning = true;
     if ((opts.cropped || opts.quad) && detectedBoxEl) detectedBoxEl.hidden = true;
     validateSubmit();
     scanStatus.textContent = opts.quad
-      ? '⏳ جارٍ تصحيح منظور الزوايا الأربع وتوحيد الإضاءة لقراءة المربعات الـ64…'
-      : opts.cameraPhoto
-        ? '⏳ جارٍ معالجة صورة الكاميرا وتصحيح الإضاءة والمنظور…'
+      ? '⏳ جارٍ تصحيح منظور الزوايا الأربع وقراءة القطع بالذكاء الاصطناعي…'
+      : (opts.cameraPhoto || opts.preferAiVision)
+        ? '⏳ جارٍ تحليل صورة الكاميرا بذكاء الرؤية (AI Vision) لقراءة الرقعة…'
         : opts.cropped
           ? '⏳ جارٍ تحليل الرقعة المحددة باستخدام نموذج التعرّف البصري…'
           : '⏳ جارٍ اكتشاف حدود الرقعة وقراءة المربعات الـ64…';
     scanStatus.className = 'screenshot-status loading';
     try {
-      // A browser-side ONNX neural model (VISION 4.0) with perspective warp & lighting rescue.
+      // Hybrid VISION 5.0: Gemini Multimodal Vision for camera photos + local ONNX for screenshots.
       const result = await recognizeScreenshot(file, opts);
       if (sequence !== scanGeneration) return;
       if (result.detectedQuad) {
@@ -908,9 +956,10 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
         const validation = validatePlacement(result.placement);
         if (validation.ok) {
           const orientText = boardPerspective === 'b' ? ' (الأسود بالأسفل ⬆️)' : ' (الأبيض بالأسفل ⬆️)';
+          const engineTag = result.method === 'gemini-vision' ? ' بذكاء الكاميرا AI' : ' تلقائياً';
           scanStatus.textContent = result.reliable
-            ? `✅ تم استخراج الوضعية بنجاح تلقائياً${orientText}! حدد صاحب الدور واضغط تقييم.`
-            : `✅ تم استخراج الوضعية${orientText}. راجع القطع أو اضبط الزوايا الأربع إن لزم، ثم حدد صاحب الدور.`;
+            ? `✅ تم استخراج الوضعية بنجاح${engineTag}${orientText}! حدد صاحب الدور واضغط تقييم.`
+            : `✅ تم استخراج الوضعية${engineTag}${orientText}. راجع القطع سريعاً، حدد صاحب الدور، ثم اضغط تقييم.`;
           scanStatus.className = 'screenshot-status success';
           if (opts.cameraPhoto && !result.reliable) {
             setQuadMode(true);
@@ -918,7 +967,7 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
             renderQuadOverlay();
           }
         } else {
-          scanStatus.textContent = `⚠️ تم رصد بعض القطع: ${validation.reason} اضبط النقاط الـ4 حول زوايا الرقعة واضغط «تصحيح المنظور والقراءة».`;
+          scanStatus.textContent = `⚠️ تم رصد بعض القطع: ${validation.reason} اضبط النقاط الـ4 حول زوايا الرقعة واضغط «✨ تصحيح المنظور والقراءة».`;
           scanStatus.className = 'screenshot-status warning';
           setQuadMode(true);
         }

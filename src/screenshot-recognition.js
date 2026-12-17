@@ -5,9 +5,12 @@ import {
   flattenIllumination,
   normalizeQuadOrder,
   warpQuadGray,
+  warpQuadToCanvas,
 } from './camera-vision.js';
-// Local, confidence-aware screenshot & camera recognition (VISION 4.0). No chess image is uploaded.
-// ONNX model and WASM assets are served by Chess Insight, not third-party CDNs.
+// Hybrid screenshot & camera recognition (VISION 5.0):
+// - Fast local ONNX neural model for 2D digital screenshots
+// - Multimodal Gemini Vision cloud rescue for real 3D physical boards & angled camera photos
+const CLOUD_VISION_ENDPOINT = 'https://www.nour-eddin.art/api/chess-vision';
 const getStaticBase = () => new URL('.', document.baseURI).href;
 const LABELS = '1KQRBNPkqrbnp';
 const MAX_DETECT_DIM = 1600;
@@ -501,7 +504,109 @@ async function runOnWarpedBoard(runtime, warpedGray) {
   return best;
 }
 
-export async function recognizeScreenshot(source, { cropped = false, cameraPhoto = false, quad = null } = {}) {
+async function encodeImageForCloudVision(source, quad = null) {
+  if (typeof document === 'undefined' || typeof fetch !== 'function') return null;
+  let img = source;
+  let shouldClose = false;
+  if (source instanceof File || source instanceof Blob) {
+    if (typeof createImageBitmap === 'function') {
+      img = await createImageBitmap(source);
+      shouldClose = true;
+    } else {
+      return null;
+    }
+  }
+  try {
+    let canvas;
+    if (quad) {
+      canvas = warpQuadToCanvas(img, quad, 896);
+    }
+    if (!canvas) {
+      const srcW = 'naturalWidth' in img ? img.naturalWidth : img.width;
+      const srcH = 'naturalHeight' in img ? img.naturalHeight : img.height;
+      if (!srcW || !srcH) return null;
+      const scale = Math.min(1, 1024 / Math.max(srcW, srcH));
+      const dw = Math.max(1, Math.round(srcW * scale));
+      const dh = Math.max(1, Math.round(srcH * scale));
+      canvas = document.createElement('canvas');
+      canvas.width = dw;
+      canvas.height = dh;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.drawImage(img, 0, 0, dw, dh);
+    }
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+    const commaIdx = dataUrl.indexOf(',');
+    if (commaIdx === -1) return null;
+    return {
+      imageBase64: dataUrl.slice(commaIdx + 1),
+      mimeType: 'image/jpeg',
+    };
+  } finally {
+    if (shouldClose) img?.close?.();
+  }
+}
+
+export async function recognizeWithCloudVision(source, { quad = null, cameraPhoto = true } = {}) {
+  try {
+    const encoded = await encodeImageForCloudVision(source, quad);
+    if (!encoded) return null;
+
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 25_000) : null;
+    let res;
+    try {
+      res = await fetch(CLOUD_VISION_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageBase64: encoded.imageBase64,
+          mimeType: encoded.mimeType,
+          cameraPhoto: Boolean(cameraPhoto),
+        }),
+        signal: controller?.signal,
+      });
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (!res || !res.ok) return null;
+    const data = await res.json();
+    if (!data?.ok || !data?.placement) return null;
+
+    const cleaned = cleanPlacement(data.placement);
+    const validation = validatePlacement(cleaned);
+    const conf = Number(data.confidence) || (validation.ok ? 0.88 : 0.55);
+    return {
+      placement: cleaned,
+      orientation: data.orientation === 'black' ? 'black' : 'white',
+      valid: validation.ok,
+      reliable: Boolean(validation.ok && conf >= 0.7),
+      reason: validation.ok ? '' : (validation.reason || data.reason || ''),
+      meanConfidence: conf,
+      minConfidence: conf,
+      detectedBox: null,
+      detectedQuad: quad ? normalizeQuadOrder(quad) : null,
+      rotationApplied: 0,
+      method: 'gemini-vision',
+      modelUsed: data.modelUsed || 'gemini-vision',
+    };
+  } catch (err) {
+    console.debug('Cloud camera vision unavailable, falling back to local ONNX:', err);
+    return null;
+  }
+}
+
+export async function recognizeScreenshot(source, { cropped = false, cameraPhoto = false, quad = null, preferAiVision = false } = {}) {
+  // For camera photos or explicit AI Vision scans, try Multimodal Gemini Vision first
+  // because 2D sprite ONNX models cannot read 3D physical boards or angled phone photos reliably.
+  let cloudResult = null;
+  if (cameraPhoto || preferAiVision) {
+    cloudResult = await recognizeWithCloudVision(source, { quad, cameraPhoto: true });
+    if (cloudResult?.valid) {
+      return cloudResult;
+    }
+  }
+
   let grayscaleCandidate = null;
   if (!quad) {
     try {
@@ -619,6 +724,11 @@ export async function recognizeScreenshot(source, { cropped = false, cameraPhoto
     }
 
     if (!best || !best.placement) {
+      if (!cloudResult && !cameraPhoto && !preferAiVision) {
+        cloudResult = await recognizeWithCloudVision(source, { quad, cameraPhoto: true });
+        if (cloudResult?.placement) return cloudResult;
+      }
+      if (cloudResult?.placement) return cloudResult;
       return grayscaleCandidate ? {
         ...grayscaleCandidate,
         reliable: false,
@@ -627,8 +737,20 @@ export async function recognizeScreenshot(source, { cropped = false, cameraPhoto
         placement: null,
         reliable: false,
         detectedQuad: bestQuadNorm,
-        reason: 'لم يُكتشف إطار رقعة 8×8 تلقائياً — اسحب النقاط الأربع على زوايا الرقعة ثم اضغط «تصحيح المنظور وإعادة القراءة».',
+        reason: 'لم يُكتشف إطار رقعة 8×8 تلقائياً — اضبط النقاط الأربع على زوايا الرقعة ثم اضغط «✨ تصحيح المنظور والقراءة».',
       };
+    }
+
+    // If local ONNX was NOT reliable on a gallery/uploaded photo (e.g., phone camera photo chosen from gallery),
+    // automatically rescue with Gemini Multimodal Vision!
+    if (!best.reliable && !cloudResult && !cameraPhoto && !preferAiVision) {
+      cloudResult = await recognizeWithCloudVision(source, { quad: bestQuadNorm || quad, cameraPhoto: true });
+      if (cloudResult?.valid && (!best.valid || cloudResult.meanConfidence >= best.meanConfidence)) {
+        return cloudResult;
+      }
+    }
+    if (cloudResult?.valid && !best.valid) {
+      return cloudResult;
     }
 
     // Check grayscale template recognizer on the detected board crop (for Chess.com neutral gray boards)

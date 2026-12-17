@@ -3071,14 +3071,26 @@ html {
 .camera-stage {
   position: relative;
   width: 100%;
-  max-width: 560px;
+  max-width: 520px;
   aspect-ratio: 4 / 3;
-  max-height: min(420px, 56vh);
+  max-height: min(350px, 46vh);
   background: #0a0c0e;
   border-radius: 12px;
   overflow: hidden;
   border: 1px solid rgba(129, 182, 76, 0.35);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+}
+
+.btn-ai-vision {
+  background: rgba(124, 58, 237, 0.22) !important;
+  border-color: rgba(167, 139, 250, 0.55) !important;
+  color: #ede9fe !important;
+  font-weight: 700;
+}
+
+.btn-ai-vision:hover {
+  background: rgba(124, 58, 237, 0.38) !important;
+  border-color: #a78bfa !important;
 }
 
 .camera-video {

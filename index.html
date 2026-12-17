@@ -451,7 +451,7 @@
         <div class="modal-title-wrap">
           <span class="kicker">التعرّف البصري بالذكاء الاصطناعي · يدعم الكاميرا وتصحيح المنظور</span>
           <h3 id="screenshot-modal-title">📷 استخراج الوضعية من الكاميرا أو سكرين شوت
-          <span class="vision-version" title="نسخة التعرّف البصري مع تصحيح منظور الكاميرا">VISION 4.0</span>
+          <span class="vision-version" title="نسخة التعرّف البصري الهجينة (Gemini Vision + ONNX)">VISION 5.0</span>
         </h3>
         </div>
         <button id="close-screenshot-btn" class="close-modal-btn" type="button" aria-label="إغلاق">✕</button>
@@ -531,6 +531,7 @@
               <div class="screenshot-crop-help">
                 <span id="screenshot-crop-tip">📐 لصور الكاميرا المائلة: اضبط الزوايا الـ4 حول الرقعة ثم اضغط «تصحيح المنظور».</span>
                 <div class="screenshot-crop-actions">
+                  <button id="btn-ai-vision-scan" class="btn-subtle-tool btn-ai-vision" type="button" title="قراءة صورة الكاميرا أو الرقعة الحقيقية بالذكاء الاصطناعي">🤖 قراءة ذكية (للكاميرا)</button>
                   <button id="btn-toggle-quad" class="btn-subtle-tool" type="button" aria-pressed="false" title="تفعيل أو إخفاء مقابض تحديد الزوايا الأربع للرقعة">📐 ضبط الزوايا الأربع</button>
                   <button id="btn-apply-quad" class="btn-subtle-tool btn-apply-quad" type="button" hidden title="تصحيح منظور الصورة وإعادة قراءة الرقعة">✨ تصحيح المنظور والقراءة</button>
                   <button id="screenshot-rescan-original" class="btn-subtle-tool" type="button">إعادة فحص ↻</button>
