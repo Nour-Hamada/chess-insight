@@ -260,10 +260,15 @@ export function decodeProbsConstrained(probs) {
 async function getRuntime() {
   if (!runtimePromise) {
     runtimePromise = (async () => {
-      const [fenshot, ort] = await Promise.all([
-        import('@scoriiu/fenshot'),
-        import('onnxruntime-web/wasm'),
-      ]);
+      let fenshot, ort;
+      try {
+        [fenshot, ort] = await Promise.all([
+          import('@scoriiu/fenshot'),
+          import('onnxruntime-web/wasm'),
+        ]);
+      } catch {
+        throw new Error('تم تحديث التطبيق مؤخراً — يرجى تحديث الصفحة (Refresh) ثم المحاولة مجدداً.');
+      }
       ort.env.wasm.wasmPaths = new URL('ort/', getStaticBase()).href;
       // Avoid SharedArrayBuffer worker errors on hosts without COOP/COEP (like GitHub Pages).
       if (typeof SharedArrayBuffer === 'undefined') {
@@ -553,7 +558,7 @@ export async function recognizeWithCloudVision(source, { quad = null, cameraPhot
     if (!encoded) return null;
 
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), 25_000) : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 30_000) : null;
     let res;
     try {
       res = await fetch(CLOUD_VISION_ENDPOINT, {

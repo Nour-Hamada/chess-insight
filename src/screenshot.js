@@ -21,6 +21,8 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
   const evaluateBtn = document.getElementById('screenshot-evaluate-btn');
   const resetBtn = document.getElementById('screenshot-reset-btn');
   const retakeCameraBtn = document.getElementById('screenshot-retake-camera-btn');
+  const uploadAnotherBtn = document.getElementById('screenshot-upload-another-btn');
+  const headerUploadImageBtn = document.getElementById('header-upload-image-btn');
   const cropOverlay = document.getElementById('screenshot-crop-overlay');
   const detectedBoxEl = document.getElementById('screenshot-detected-box');
   const orientationBadge = document.getElementById('screenshot-orientation-badge');
@@ -278,6 +280,7 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
     if (cameraLiveArea) cameraLiveArea.hidden = false;
     if (resetBtn) resetBtn.hidden = true;
     if (retakeCameraBtn) retakeCameraBtn.hidden = true;
+    if (uploadAnotherBtn) uploadAnotherBtn.hidden = true;
     if (btnCameraSnap) {
       btnCameraSnap.disabled = true;
       btnCameraSnap.textContent = '⏳ جارٍ تشغيل الكاميرا…';
@@ -467,6 +470,7 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
     previewArea.hidden = true;
     if (resetBtn) resetBtn.hidden = true;
     if (retakeCameraBtn) retakeCameraBtn.hidden = true;
+    if (uploadAnotherBtn) uploadAnotherBtn.hidden = true;
     imgElement.src = '';
     fenInput.value = '';
     scanStatus.textContent = '';
@@ -476,7 +480,20 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
   }
 
   openBtn?.addEventListener('click', () => {
+    // Always open fresh paste/dropzone state instead of reopening an old camera photo
+    resetView();
     openModal();
+  });
+
+  headerUploadImageBtn?.addEventListener('click', () => {
+    resetView();
+    openModal();
+    fileInput?.click();
+  });
+
+  uploadAnotherBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    fileInput?.click();
   });
 
   closeBtn?.addEventListener('click', (e) => {
@@ -895,6 +912,7 @@ export function initScreenshotFeature({ onApplyFen, onStatus, onOpenInEditor }) 
     previewArea.hidden = false;
     if (resetBtn) resetBtn.hidden = false;
     if (retakeCameraBtn) retakeCameraBtn.hidden = false;
+    if (uploadAnotherBtn) uploadAnotherBtn.hidden = false;
     activeBrush = null;
     selectedMiniCell = null;
     quadPoints = (initialQuad || presetQuad)
