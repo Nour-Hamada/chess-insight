@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#111419" />
   <meta name="description" content="حلّل مباراة الشطرنج مجاناً باستخدام Stockfish 19 داخل متصفحك بدون خوادم. تقييم كل نقلة، الدقة، ومنحنى الأفضلية." />
   <title>Chess Insight v2.2 — مدرب الشطرنج والتحليل الذكي</title>
-  <script type="module" crossorigin src="./assets/index-Vzw8ck99.js"></script>
+  <script type="module" crossorigin src="./assets/index-DBjO237W.js"></script>
   <link rel="stylesheet" crossorigin href="./assets/index-DOJNhzml.css">
 </head>
 <body>
@@ -51,7 +51,8 @@
             <h2 id="tool-group-import" class="tool-group-title">استيراد للتحليل</h2>
             <div class="tool-group-grid">
               <button id="header-camera-btn" class="btn btn-secondary header-btn highlight-btn" type="button" title="فتح الكاميرا لتصوير رقعة الشطرنج فوراً"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v13H3zM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0"/></svg><span class="tool-label">الكاميرا</span></button>
-              <button id="open-screenshot-btn" class="btn btn-secondary header-btn highlight-btn" type="button" title="لصق أو رفع سكرين شوت رقعة الشطرنج"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14H4zM4 15l5-5 5 5 3-3 3 3M16 8h.01"/></svg><span class="tool-label">لصق صورة</span></button>
+              <button id="header-upload-image-btn" class="btn btn-secondary header-btn highlight-btn" type="button" title="رفع صورة رقعة شطرنج من الجهاز أو المعرض"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16v4h16v-4M12 15V4m-4 4 4-4 4 4"/><rect x="3" y="3" width="18" height="18" rx="3" opacity="0.25"/></svg><span class="tool-label">رفع صورة</span></button>
+              <button id="open-screenshot-btn" class="btn btn-secondary header-btn" type="button" title="لصق سكرين شوت (Ctrl+V) أو اختيار صورة"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14H4zM4 15l5-5 5 5 3-3 3 3M16 8h.01"/></svg><span class="tool-label">لصق صورة</span></button>
               <button id="open-pgn-btn" class="btn btn-secondary header-btn" type="button" title="إدخال أو تعديل PGN"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h10l4 4v14H5zM14 3v5h5M8 12h8M8 16h6"/></svg><span class="tool-label">إدخال PGN</span></button>
               <label id="pgn-upload-tool" role="button" tabindex="0" class="btn btn-secondary header-btn upload-label" for="pgn-file" title="رفع ملف PGN"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16v5h16v-5M12 16V3m-5 5 5-5 5 5"/></svg><span class="tool-label">رفع PGN</span></label>
             </div>
@@ -589,6 +590,7 @@
       <div class="pgn-modal-footer screenshot-modal-footer">
         <div class="screenshot-footer-left">
           <button id="screenshot-retake-camera-btn" class="btn btn-secondary btn-sm" type="button" hidden>📸 تصوير بالكاميرا</button>
+          <button id="screenshot-upload-another-btn" class="btn btn-secondary btn-sm" type="button" hidden>🖼️ رفع صورة</button>
           <button id="screenshot-reset-btn" class="btn btn-ghost" type="button" hidden>صورة أخرى ↺</button>
         </div>
         <div class="modal-main-actions">
